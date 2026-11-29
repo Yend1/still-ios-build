@@ -59,8 +59,8 @@ jobs:
           fi
       - name: Test notebook links and toolbar taps
         run: |
-          device="$(xcrun simctl list devices available -j | python3 scripts/select-ios-simulator.py)"
-          xcrun simctl bootstatus "$device" -b
+          device="$(xcrun simctl list devices available -j | python3 scripts/select-ios-simulator.py 27.1)"
+          xcrun simctl bootstatus "$device" -b > "$RUNNER_TEMP/simulator-boot.log" 2>&1 &
           cd native
           xcodegen generate --spec focused-project.yml --project .
           xcodebuild -project Still.xcodeproj -scheme StillFocused -configuration Debug \

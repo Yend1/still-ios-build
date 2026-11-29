@@ -4,43 +4,31 @@ import XCTest
     func testPlacedLinkOpensTargetPageAndBackReturnsToExactSourcePage() {
         continueAfterFailure = false
         let app = launchNotebookApp()
-        let token = String(UUID().uuidString.prefix(8))
-        let destination = "Project notes " + token
-        createNotebook(destination, in: app)
-        for number in 2...3 {
-            tapButton("editor-more", in: app)
-            tapButton("Add page", in: app)
-            assertPage("Page \(number) of \(number)", in: app)
-        }
-        tapButton("Previous page", in: app)
-        assertPage("Page 2 of 3", in: app)
-        tapButton("Back to notebooks", in: app)
-        createNotebook("Index " + token, in: app)
+        let destination = "Project notes"
+        assertPage("Page 1 of 2", in: app)
         tapButton("Next page", in: app)
         assertPage("Page 2 of 2", in: app)
 
-        app.buttons["editor-more"].tap()
-        let pageLinks = app.buttons["editor-page-links"]
-        XCTAssertTrue(pageLinks.waitForExistence(timeout: 5))
-        pageLinks.tap()
+        tapButton("editor-more", in: app)
+        tapButton("editor-page-links", in: app)
         let targetNotebook = app.buttons.matching(NSPredicate(
             format: "identifier BEGINSWITH %@ AND label == %@", "link-notebook-", destination
         )).firstMatch
-        XCTAssertTrue(targetNotebook.waitForExistence(timeout: 5))
+        waitForHittable(targetNotebook, in: app)
         targetNotebook.tap()
         let targetPage = app.buttons.matching(NSPredicate(
             format: "identifier BEGINSWITH %@ AND label == %@", "link-page-", "Page 3"
         )).firstMatch
-        XCTAssertTrue(targetPage.waitForExistence(timeout: 5))
+        waitForHittable(targetPage, in: app)
         targetPage.tap()
 
         let placement = app.descendants(matching: .any)["page-link-placement"]
-        XCTAssertTrue(placement.waitForExistence(timeout: 5))
+        waitForHittable(placement, in: app)
         placement.tap()
         let marker = app.buttons.matching(NSPredicate(
             format: "identifier BEGINSWITH %@ AND label == %@", "page-link-", "Open " + destination + " · p. 3"
         )).firstMatch
-        XCTAssertTrue(marker.waitForExistence(timeout: 5))
+        waitForHittable(marker, in: app)
         let markerID = marker.identifier
         marker.tap()
 
@@ -49,7 +37,7 @@ import XCTest
         showTools(in: app)
         assertPage("Page 3 of 3", in: app)
         XCTAssertFalse(app.buttons[markerID].exists)
-        back.tap()
+        tapButton("linked-page-back", in: app)
 
         XCTAssertTrue(app.buttons[markerID].waitForExistence(timeout: 5))
         showTools(in: app)

@@ -7,12 +7,29 @@ import LocalAuthentication
     @State private var unlocked = false
     @State private var privacyCover = false
     init() {
+        #if DEBUG && targetEnvironment(simulator)
+        if let run = FocusedNotebookFixture.runID {
+            _store = StateObject(wrappedValue: FocusedNotebookFixture.store(for: run))
+            return
+        }
+        #endif
         _store = StateObject(wrappedValue: NotebookStore())
+    }
+    @ViewBuilder private var startView: some View {
+        #if DEBUG && targetEnvironment(simulator)
+        if let run = FocusedNotebookFixture.runID {
+            LinkedNotebookView(store: store, bookID: run, pageID: nil, reading: false)
+        } else {
+            LibraryView(store: store)
+        }
+        #else
+        LibraryView(store: store)
+        #endif
     }
     var body: some Scene {
         WindowGroup {
             ZStack {
-                LibraryView(store: store)
+                startView
                     .environment(\.automaticCaptureAllowed, phase == .active && (!store.library.preferences.appLock || unlocked))
                 if store.library.preferences.appLock && !unlocked {
                     Palette.paper.ignoresSafeArea()

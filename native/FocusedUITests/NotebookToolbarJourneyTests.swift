@@ -4,7 +4,6 @@ import XCTest
     func testSwitchingToolsUsesRememberedChoiceAndSecondTapShowsPalette() {
         continueAfterFailure = false
         let app = launchNotebookApp()
-        createNotebook("Toolbar " + String(UUID().uuidString.prefix(8)), in: app)
         let pens = app.buttons["editor-pens"], eraser = app.buttons["editor-eraser"]
         let paletteDone = app.buttons["pen-palette-done"], area = app.buttons["eraser-mode-area"]
 

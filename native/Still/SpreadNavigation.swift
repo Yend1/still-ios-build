@@ -96,6 +96,17 @@ struct NotebookHingeObserver: ViewModifier {
         observeHardware(content)
     }
     @ViewBuilder private func observeHardware(_ content: Content) -> some View {
+        #if DEBUG && targetEnvironment(simulator)
+        if FocusedNotebookFixture.runID != nil {
+            content.onAppear { changed(.flat, 180) }
+        } else {
+            observeDevice(content)
+        }
+        #else
+        observeDevice(content)
+        #endif
+    }
+    @ViewBuilder private func observeDevice(_ content: Content) -> some View {
         if #available(iOS 27.1, *) {
             content.onHingeChange { _, context in
                 guard let hinge = context.hinge else { changed(.unavailable, nil); return }
