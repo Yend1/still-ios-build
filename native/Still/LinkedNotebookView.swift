@@ -25,14 +25,25 @@ private struct NotebookVisit: Equatable {
         _current = State(initialValue: NotebookVisit(notebookID: bookID, pageID: pageID, reading: reading))
     }
 
+    private var backAction: (() -> Void)? {
+        guard !history.isEmpty else { return nil }
+        return { self.goBack() }
+    }
+
+    private var editor: EditorView {
+        return EditorView(store: store, bookID: current.notebookID, initialPageID: current.pageID,
+                          startInReadingMode: current.reading, navigationSequence: navigationSequence,
+                          followLink: { request, reading in self.follow(request, reading: reading) },
+                          returnFromLink: backAction)
+    }
+
     var body: some View {
-        EditorView(store: store, bookID: current.notebookID, initialPageID: current.pageID,
-                   startInReadingMode: current.reading, navigationSequence: navigationSequence, followLink: follow,
-                   returnFromLink: history.isEmpty ? nil : goBack)
-            .id(current.notebookID)
-            .alert("Linked page unavailable", isPresented: $missingPage) {
-                Button("OK", role: .cancel) {}
-            } message: { Text("The page may have been deleted or its notebook moved to Trash.") }
+        editor.id(current.notebookID)
+            .alert(isPresented: $missingPage) {
+                Alert(title: Text("Linked page unavailable"),
+                      message: Text("The page may have been deleted or its notebook moved to Trash."),
+                      dismissButton: .default(Text("OK")))
+            }
     }
 
     private func exists(_ target: NotebookDestination) -> Bool {
