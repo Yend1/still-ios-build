@@ -1,12 +1,20 @@
 name: Build and test Still
 run-name: Still Build 22
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: Build the installer, run the simulator checks, or do both
+        type: choice
+        options: [both, installer, tests]
+        default: both
 permissions:
   contents: read
 jobs:
-  iphone:
+  installer:
+    if: inputs.task != 'tests'
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,6 +35,28 @@ jobs:
           cp native/build/device.*/device-build.json dist/
           unzip -tq dist/Still-Build-22-unsigned.ipa
           cd dist && shasum -a 256 Still-Build-22-unsigned.ipa > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Still-Build-22
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
+  simulator:
+    if: inputs.task != 'installer'
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Xcode
+        run: |
+          if [[ -d /Applications/Xcode_27.1.app/Contents/Developer ]]; then
+            echo DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer >> "$GITHUB_ENV"
+          fi
+          if ! command -v xcodegen >/dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          fi
       - name: Test notebook links and toolbar taps
         run: |
           device="$(xcrun simctl list devices available -j | python3 scripts/select-ios-simulator.py)"
@@ -51,9 +81,16 @@ jobs:
           path: ${{ runner.temp }}/test-summary.json
           if-no-files-found: ignore
           retention-days: 3
+      - name: Collect failed UI test details
+        if: failure()
+        run: |
+          if [[ -d "$RUNNER_TEMP/StillFocused.xcresult" ]]; then
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/StillFocused.xcresult" --output-path "$RUNNER_TEMP/test-attachments" || true
+          fi
       - uses: actions/upload-artifact@v4
+        if: failure()
         with:
-          name: Still-Build-22
-          path: dist/
-          if-no-files-found: error
-          retention-days: 3
+          name: Failed-simulator-diagnostics
+          path: ${{ runner.temp }}/test-attachments
+          if-no-files-found: ignore
+          retention-days: 1
