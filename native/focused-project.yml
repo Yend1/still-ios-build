@@ -1,0 +1,33 @@
+include:
+  - project.yml
+name: Still
+targets:
+  StillFocusedTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [FocusedTests]
+    dependencies:
+      - target: Still
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Still.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Still"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+  StillFocusedUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [FocusedUITests]
+    dependencies:
+      - target: Still
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Still
+schemes:
+  StillFocused:
+    build:
+      targets:
+        Still: all
+    test:
+      config: Debug
+      targets: [StillFocusedTests, StillFocusedUITests]

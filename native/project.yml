@@ -1,0 +1,66 @@
+name: Still
+options:
+  bundleIdPrefix: com.personal.still
+  deploymentTarget:
+    iOS: '17.0'
+settings:
+  base:
+    SWIFT_VERSION: '5.0'
+    TARGETED_DEVICE_FAMILY: '1,2'
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: '0.1.0'
+    CURRENT_PROJECT_VERSION: '22'
+targets:
+  Still:
+    type: application
+    platform: iOS
+    info:
+      path: GeneratedAppInfo.plist
+      properties:
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Books and Comics
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [org.idpf.epub-container, com.adobe.pdf, public.plain-text, com.personal.still.cbz]
+          - CFBundleTypeName: Still Book Backup
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes: [com.personal.still.book-backup]
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.personal.still.cbz
+            UTTypeDescription: Comic Book ZIP
+            UTTypeConformsTo: [com.pkware.zip-archive, public.content]
+            UTTypeTagSpecification:
+              public.filename-extension: [cbz]
+              public.mime-type: [application/vnd.comicbook+zip, application/x-cbz]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.personal.still.book-backup
+            UTTypeDescription: Still Book Backup
+            UTTypeConformsTo: [public.data, public.content]
+            UTTypeTagSpecification:
+              public.filename-extension: [stillbook]
+    sources:
+      - path: Still
+        excludes: [Reader]
+      - path: Still/Reader
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.personal.still.notebook
+        SWIFT_OBJC_BRIDGING_HEADER: Still/Still-Bridging-Header.h
+        CLANG_ENABLE_OBJC_ARC: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Still
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        INFOPLIST_KEY_NSFaceIDUsageDescription: Unlock your private notebooks.
+        INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES
+        INFOPLIST_KEY_UIFileSharingEnabled: YES
+schemes:
+  Still:
+    build:
+      targets:
+        Still: all

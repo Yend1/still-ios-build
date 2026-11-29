@@ -1,0 +1,555 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct SharedFile: Identifiable { var id = UUID(); var url: URL }
+
+private enum NotebookSort: String, CaseIterable, Identifiable {
+    case modified = "Last modified"
+    case opened = "Last opened"
+    case created = "Date created"
+    case ascending = "Alphabetical (A–Z)"
+    case descending = "Alphabetical (Z–A)"
+    case size = "File size"
+    case pages = "Page count"
+    var id: Self { self }
+}
+
+private enum LibraryLayout: String, CaseIterable, Identifiable {
+    case large = "Large grid"
+    case medium = "Medium grid"
+    case small = "Small grid"
+    case list = "List"
+    var id: Self { self }
+
+    var icon: String {
+        switch self {
+        case .large: return "square.grid.2x2"
+        case .medium: return "square.grid.3x3"
+        case .small: return "circle.grid.3x3"
+        case .list: return "list.bullet"
+        }
+    }
+
+    var columns: [GridItem] {
+        switch self {
+        case .large: return [GridItem(.adaptive(minimum: 158, maximum: 250), spacing: 16)]
+        case .medium: return [GridItem(.adaptive(minimum: 104, maximum: 170), spacing: 12)]
+        case .small: return [GridItem(.adaptive(minimum: 72, maximum: 110), spacing: 10)]
+        case .list: return [GridItem(.flexible())]
+        }
+    }
+}
+
+struct LibraryView: View {
+    @ObservedObject var store: NotebookStore
+    @Environment(\.automaticCaptureAllowed) private var automaticCaptureAllowed
+    @State private var captureFlow = ClosedCaptureFlow(returnsWhenOpened: false)
+    @State private var search = ""
+    @FocusState private var searchFocused: Bool
+    @State private var section = LibraryCollection.all
+    @AppStorage("still.librarySort") private var sort = NotebookSort.modified
+    @AppStorage("still.libraryLayout") private var layout = LibraryLayout.large
+    @State private var showsLibraryOptions = false
+    @State private var showCreate = false
+    @State private var showSettings = false
+    @State private var showBooks = false
+    @State private var pendingBookFiles: [URL] = []
+    @State private var importing = false
+    @State private var importingLibrary = false
+    @State private var libraryRequest: RemarkableLibraryRequest?
+    @State private var importedLibraryCount: Int?
+    @State private var folderName = ""
+    @State private var addingFolder = false
+    @State private var renamingFolder: UUID?
+    @State private var renamedFolder = ""
+    @State private var opened: UUID?
+    @State private var openedPageID: UUID?
+    @State private var openedAsStack = false
+    @State private var openedForReading = false
+    @State private var share: SharedFile?
+    @State private var epubRequest: EPUBImportRequest?
+    @State private var remarkableRequest: RemarkableImportRequest?
+    @State private var originalLayerRecovery: Notebook?
+    @State private var choosingRecoveryFiles = false
+    @State private var showingRecoveryFiles = false
+    @State private var recoveryFiles: [URL] = []
+
+
+    private var books: [Notebook] {
+        guard opened == nil else { return [] }
+        let filtered = store.library.notebooks.filter { note in
+            guard section.includes(note, in: store.library, searching: !search.isEmpty) else { return false }
+            if !search.isEmpty && NotebookPIN.isLocked(note.id) {
+                return note.title.localizedCaseInsensitiveContains(search)
+            }
+            return NotebookSearch.matches(note, query: search)
+        }
+        let sizes: [UUID: Int] = sort == .size
+            ? Dictionary(uniqueKeysWithValues: filtered.map { ($0.id, notebookByteCount($0)) }) : [:]
+        return filtered.sorted { first, second in
+            switch sort {
+            case .modified where first.modifiedAt != second.modifiedAt: return first.modifiedAt > second.modifiedAt
+            case .opened where first.lastOpenedAt != second.lastOpenedAt:
+                return (first.lastOpenedAt ?? .distantPast) > (second.lastOpenedAt ?? .distantPast)
+            case .created where first.createdAt != second.createdAt: return first.createdAt > second.createdAt
+            case .size where sizes[first.id] != sizes[second.id]:
+                return sizes[first.id, default: 0] > sizes[second.id, default: 0]
+            case .pages where first.pages.count != second.pages.count: return first.pages.count > second.pages.count
+            default: break
+            }
+            let order = first.title.localizedStandardCompare(second.title)
+            if order == .orderedSame { return first.id.uuidString < second.id.uuidString }
+            return sort == .descending ? order == .orderedDescending : order == .orderedAscending
+        }
+    }
+
+    private func notebookByteCount(_ book: Notebook) -> Int {
+        let names = Set(book.pages.flatMap(\.assetNames) + [book.sourceArchive].compactMap { $0 })
+        let assetBytes = names.reduce(0) { bytes, name in
+            let url = store.assets.appendingPathComponent(name)
+            return bytes + ((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
+        return assetBytes + ((try? JSONEncoder().encode(book).count) ?? 0)
+    }
+
+    private var captureBusy: Bool {
+        opened != nil || showCreate || showSettings || showBooks || importing || libraryRequest != nil
+            || share != nil || epubRequest != nil || remarkableRequest != nil || originalLayerRecovery != nil
+            || addingFolder || renamingFolder != nil || importedLibraryCount != nil
+            || choosingRecoveryFiles || showingRecoveryFiles
+    }
+    private func openAutomaticCapture() {
+        guard automaticCaptureAllowed, !captureBusy, pendingBookFiles.isEmpty, captureFlow.pending == .capture else { return }
+        do {
+            let id = try store.resumeClosedCapture()
+            captureFlow.finish(); openedAsStack = true; openedPageID = nil; openedForReading = false; opened = id
+        } catch { captureFlow.finish(); store.error = error.localizedDescription }
+    }
+    private var canShowPendingBooks: Bool {
+        automaticCaptureAllowed && !captureBusy && !pendingBookFiles.isEmpty && store.error == nil
+    }
+    private var currentFolderID: UUID? { if case .folders(let id) = section { return id }; return nil }
+    private var browsingFolders: Bool { if case .folders = section { return true }; return false }
+    private var notebookCountCaption: String {
+        let title = browsingFolders && search.isEmpty
+            ? (currentFolderID == nil ? "Unfiled" : "In this folder")
+            : section.title(in: store.library)
+        return "\(title) · \(books.count)"
+    }
+    private var childFolders: [NotebookFolder] { browsingFolders ? store.library.childFolders(of: currentFolderID) : [] }
+    private var collections: [LibraryCollection] {
+        [.all, .favorites, .quickNotes, .folders(nil)] + Array(Set(store.library.notebooks.flatMap(\.tags))).sorted().map { .tag($0) } + [.trash]
+    }
+    var body: some View {
+        let found = NotebookSearch.pages(in: search.isEmpty || opened != nil ? [] : books.filter { !NotebookPIN.isLocked($0.id) }, query: search, limit: 20)
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    HStack(alignment: .top) {
+                        Text(section == .all ? "Notebooks" : section.title(in: store.library))
+                            .font(.system(size: 40, weight: .regular, design: .serif))
+                            .foregroundStyle(Palette.ink)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 0)
+                        Button { searchFocused = false; showBooks = true } label: {
+                            VStack(spacing: 4) {
+                                Image(systemName: "books.vertical")
+                                    .font(.system(size: 17, weight: .medium))
+                                Text("Books").font(.caption2.weight(.semibold))
+                            }
+                            .frame(width: 48, height: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Books")
+                        .accessibilityIdentifier("open-bookshelf")
+                        Button { showSettings = true } label: { Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44) }.accessibilityLabel("Settings")
+                    }
+                    HStack {
+                        Image(systemName: "magnifyingglass")
+                        TextField("Search notebooks and pages", text: $search)
+                            .textInputAutocapitalization(.never)
+                            .focused($searchFocused)
+                            .submitLabel(.search)
+                            .onSubmit { searchFocused = false }
+                            .accessibilityIdentifier("library-search")
+                    }.padding(14).background(.white.opacity(0.6), in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(Palette.muted)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(collections) { collection in
+                                let selected = section == collection || (collection == .folders(nil) && browsingFolders)
+                                Button { section = collection } label: { Text(collection.title(in: store.library)).font(.system(size: 12, weight: selected ? .semibold : .regular)).padding(.horizontal, 16).padding(.vertical, 10).background(selected ? Palette.ink : .clear, in: Capsule()).foregroundStyle(selected ? .white : Palette.muted) }
+                                    .accessibilityIdentifier("collection-" + collection.id)
+                            }
+                        }
+                    }.accessibilityIdentifier("library-collections")
+                    if section == .all && search.isEmpty && store.library.notebooks.contains(where: { $0.kind == .quickNote && $0.deletedAt == nil }) {
+                        Button { section = .quickNotes } label: {
+                            Label("Sticky Notes", systemImage: "folder").frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                        }.buttonStyle(.plain).background(.white.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+                            .accessibilityLabel("Open Sticky Notes folder")
+                    }
+                    if browsingFolders { folderNavigation }
+                    HStack {
+                        Text(notebookCountCaption).font(.caption).foregroundStyle(Palette.muted)
+                        Spacer()
+                        Button { showsLibraryOptions = true } label: {
+                            Label("Sort by", systemImage: "arrow.up.arrow.down")
+                                .font(.caption).frame(minHeight: 44)
+                        }
+                        .popover(isPresented: $showsLibraryOptions, arrowEdge: .top) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Sort by").font(.headline).padding(.bottom, 4)
+                                ForEach(NotebookSort.allCases) { option in
+                                    Button { sort = option; showsLibraryOptions = false } label: {
+                                        HStack {
+                                            Text(option.rawValue)
+                                            Spacer()
+                                            if sort == option { Image(systemName: "checkmark") }
+                                        }.frame(minHeight: 36).contentShape(Rectangle())
+                                    }.buttonStyle(.plain)
+                                    .accessibilityAddTraits(sort == option ? .isSelected : [])
+                                }
+                                Divider().padding(.vertical, 4)
+                                Text(layout.rawValue).font(.caption).foregroundStyle(Palette.muted)
+                                HStack {
+                                    ForEach(LibraryLayout.allCases) { option in
+                                        Button { layout = option; showsLibraryOptions = false } label: {
+                                            Image(systemName: option.icon).frame(width: 42, height: 42)
+                                                .background(layout == option ? Palette.accent.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                                        }.buttonStyle(.plain).accessibilityLabel(option.rawValue)
+                                        .accessibilityAddTraits(layout == option ? .isSelected : [])
+                                    }
+                                }
+                            }.padding(16).frame(width: 230)
+                                .presentationCompactAdaptation(.popover)
+                        }
+                    }
+                    if books.isEmpty && childFolders.isEmpty {
+                        if search.isEmpty {
+                            ContentUnavailableView("No notebooks", systemImage: "book.closed")
+                        } else {
+                            ContentUnavailableView("No results", systemImage: "magnifyingglass",
+                                                   description: Text("Try a notebook title, tag, or page text."))
+                        }
+                    }
+                    if !found.hits.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Matching pages · \(found.total)").font(.caption).foregroundStyle(Palette.muted)
+                            ForEach(found.hits) { hit in
+                                Button {
+                                    openedPageID = hit.pageID; openedForReading = true; opened = hit.bookID
+                                } label: { SearchHitRow(hit: hit).padding(.horizontal, 16).background(.white.opacity(0.4), in: RoundedRectangle(cornerRadius: 10)) }.buttonStyle(.plain).accessibilityLabel("Open page \(hit.pageIndex + 1) in \(hit.title)")
+                            }
+                            if found.total > found.hits.count { Text("Showing the first 20 pages. Narrow your search to find more.").font(.caption).foregroundStyle(.secondary) }
+                        }
+                    }
+                    LazyVGrid(columns: layout.columns, spacing: 24) {
+                        ForEach(books) { book in
+                            Button { if book.deletedAt == nil { openedPageID = nil; openedForReading = false; opened = book.id } } label: {
+                                if layout == .list {
+                                    HStack(spacing: 16) { LibraryCoverView(book: book, assets: store.assets).frame(width: 56, height: 76); VStack(alignment: .leading) { Text(book.title).font(.system(size: 19, design: .serif)); Text(pageCaption(book)).font(.caption).foregroundStyle(Palette.muted) }; Spacer(); if book.favorite { Image(systemName: "star.fill").font(.caption).foregroundStyle(Palette.accent) } }
+                                } else {
+                                    VStack(alignment: .leading, spacing: 13) {
+                                        LibraryCoverView(book: book, assets: store.assets).aspectRatio(0.72, contentMode: .fit)
+                                        Text(book.title).font(.system(size: 17, design: .serif)).lineLimit(1)
+                                        HStack { Text(pageCaption(book)); Spacer(); if book.favorite { Image(systemName: "star.fill") } }.font(.system(size: 10)).foregroundStyle(Palette.muted)
+                                    }
+                                }
+                            }.buttonStyle(.plain).accessibilityLabel("Open \(book.title)").contextMenu {
+                                if book.deletedAt != nil {
+                                    Button("Restore", systemImage: "arrow.uturn.backward") { store.edit(book.id) { $0.deletedAt = nil } }
+                                } else {
+                                    Button(book.favorite ? "Remove favorite" : "Favorite", systemImage: "star") { store.edit(book.id) { $0.favorite.toggle() } }
+                                    if !NotebookPIN.isLocked(book.id) {
+                                        Button("Duplicate", systemImage: "doc.on.doc") { store.duplicate(book.id) }
+                                    }
+                                    Menu("Move to folder") {
+                                        Button("No folder") { store.moveNotebook(book.id, to: nil) }
+                                        ForEach(store.library.orderedFolders) { folder in Button(store.library.folderLabel(folder.id)) { store.moveNotebook(book.id, to: folder.id) } }
+                                    }
+                                    if !NotebookPIN.isLocked(book.id) {
+                                        Button("Export PDF", systemImage: "square.and.arrow.up") { export(book) }
+                                    }
+                                    Button("Move to trash", systemImage: "trash", role: .destructive) { store.edit(book.id) { $0.deletedAt = Date() } }
+                                }
+                            }
+                            .overlay(alignment: .topTrailing) {
+                                if book.hasOriginalLayersToRecover {
+                                    Button { originalLayerRecovery = book } label: {
+                                        Image(systemName: "square.3.layers.3d")
+                                            .font(.system(size: 15, weight: .medium))
+                                            .frame(width: 32, height: 32)
+                                            .background(.regularMaterial, in: Circle())
+                                            .frame(width: 44, height: 44)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Recover original layers for \(book.title)")
+                                    .accessibilityIdentifier("remarkable-upgrade-open-\(book.id)")
+                                }
+                            }
+                        }
+                    }
+                }.padding(24).frame(maxWidth: 1000).frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(Palette.desk)
+            .safeAreaInset(edge: .bottom) {
+                HStack {
+                    Menu {
+                        Button("Import notebook or document", systemImage: "square.and.arrow.down") { importingLibrary = false; importing = true }
+                        Button("Import reMarkable library", systemImage: "folder.badge.plus") { importingLibrary = true; importing = true }
+                        if store.library.notebooks.contains(where: \.hasOriginalLayersToRecover) {
+                            Button("Recover original layers", systemImage: "square.3.layers.3d") {
+                                choosingRecoveryFiles = true
+                            }
+                        }
+                        Button("New folder", systemImage: "folder.badge.plus") { addingFolder = true }
+                        Button("Quick note", systemImage: "note.text.badge.plus") { openQuickNote() }
+                    } label: { Image(systemName: "plus").frame(width: 48, height: 48).background(.white, in: Circle()) }.accessibilityLabel("Import and quick actions")
+                    Spacer()
+                    Button { openQuickNote() } label: { VStack(spacing: 3) { Image(systemName: "note.text.badge.plus"); Text("Quick note").font(.caption2) }.frame(minWidth: 48, minHeight: 48) }.accessibilityLabel("Quick note").accessibilityIdentifier("new-quick-note")
+                    Spacer()
+                    Button { showCreate = true } label: { Label("New notebook", systemImage: "plus").font(.system(size: 14, weight: .medium)).padding(.horizontal, 23).padding(.vertical, 16).background(Palette.ink, in: Capsule()).foregroundStyle(.white) }
+                }.padding(.horizontal, 24).padding(.vertical, 12).background(Palette.desk.opacity(0.95))
+            }
+            .toolbar(.hidden, for: .navigationBar)
+            .onChange(of: opened) { _, value in if value != nil { searchFocused = false } }
+            .sheet(isPresented: $showCreate) { CreateNotebookView(store: store) { id in
+                if browsingFolders { store.moveNotebook(id, to: currentFolderID) }
+                opened = id
+            } }
+            .sheet(isPresented: $showSettings) { SettingsView(store: store) }
+            .fullScreenCover(isPresented: $showBooks) { BookshelfView(pendingFiles: $pendingBookFiles) }
+            .sheet(item: $share) { ActivitySheet(items: [$0.url]) }
+            .sheet(item: $originalLayerRecovery) { book in
+                NotebookLayerRecoverySheet(store: store, book: book)
+            }
+            .sheet(isPresented: $showingRecoveryFiles, onDismiss: { recoveryFiles = [] }) {
+                RemarkableLayerFilesView(store: store, files: recoveryFiles)
+            }
+            .sheet(item: $remarkableRequest) { request in
+                RemarkableImportView(store: store, request: request) { id in
+                    remarkableRequest = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { opened = id }
+                }
+            }
+            .sheet(item: $libraryRequest) { request in
+                RemarkableLibraryImportView(store: store, request: request) { count in
+                    section = .folders(nil); libraryRequest = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { importedLibraryCount = count }
+                }
+            }
+            .sheet(item: $epubRequest) { request in
+                EPUBImportView(store: store, url: request.url) { result in
+                    epubRequest = nil
+                    switch result {
+                    case .success(let id): DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { opened = id }
+                    case .failure(let error): if !(error is CancellationError) { store.error = error.localizedDescription }
+                    }
+                }
+            }
+            .fullScreenCover(isPresented: Binding(get: { opened != nil }, set: { if !$0 { opened = nil; openedPageID = nil; openedForReading = false; openedAsStack = false } })) {
+                if let id = opened {
+                        if openedAsStack { ClosedStickyStack(store: store) }
+                        else { LinkedNotebookView(store: store, bookID: id, pageID: openedPageID, reading: openedForReading) }
+                    }
+            }
+            .alert("New folder", isPresented: $addingFolder) {
+                TextField("Folder name", text: $folderName).accessibilityIdentifier("library-folder-name")
+                Button("Create") { if let id = store.addFolder(folderName, parentID: currentFolderID) { section = .folders(id) }; folderName = "" }
+                Button("Cancel", role: .cancel) { folderName = "" }
+            }
+            .alert("Rename folder", isPresented: Binding(get: { renamingFolder != nil }, set: { if !$0 { renamingFolder = nil } })) {
+                TextField("Folder name", text: $renamedFolder)
+                Button("Save") { if let id = renamingFolder { do { try store.renameFolder(id, to: renamedFolder) } catch { store.error = error.localizedDescription } }; renamingFolder = nil }
+                Button("Cancel", role: .cancel) { renamingFolder = nil }
+            }
+            .fileImporter(isPresented: $importing, allowedContentTypes: importingLibrary ? [.folder] : [.pdf, .data], allowsMultipleSelection: false) { result in
+                do {
+                    guard let url = try result.get().first else { return }
+                    if importingLibrary { libraryRequest = try RemarkableLibraryRequest.read(url); return }
+                    let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
+                    switch url.pathExtension.lowercased() {
+                    case "pdf": opened = try store.importPDF(url)
+                    case "epub": epubRequest = EPUBImportRequest(url: url)
+                    case "stillremarkable": remarkableRequest = try RemarkableImportRequest.read(url)
+                    case "rmdoc": throw RemarkableImportError.packageNeeded
+                    default: try store.restore(url)
+                    }
+                } catch { store.error = error.localizedDescription }
+            }
+            .alert("Library imported", isPresented: Binding(get: { importedLibraryCount != nil }, set: { if !$0 { importedLibraryCount = nil } })) {
+                Button("Done") { importedLibraryCount = nil }
+            } message: { Text("Added \(importedLibraryCount ?? 0) notebooks with their folder structure. Original files and library records are included in your Still backup.") }
+        }
+        .fileImporter(isPresented: $choosingRecoveryFiles, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
+            do {
+                let files = try result.get()
+                guard !files.isEmpty else { return }
+                var seen = Set<URL>()
+                recoveryFiles = files.filter { seen.insert($0).inserted }
+                showingRecoveryFiles = true
+            } catch { store.error = error.localizedDescription }
+        }
+        .modifier(NotebookHingeObserver { status, _ in
+            captureFlow.receive(status)
+            if opened != nil { captureFlow.finish() }
+            else { openAutomaticCapture() }
+        })
+        .onChange(of: captureBusy) { _, _ in
+            if opened != nil { captureFlow.finish() }
+            else { openAutomaticCapture() }
+        }
+        .onChange(of: automaticCaptureAllowed) { _, _ in openAutomaticCapture() }
+        .onOpenURL { url in
+            guard BookFormat.accepts(url), !pendingBookFiles.contains(url) else { return }
+            pendingBookFiles.append(url)
+        }
+        .onChange(of: canShowPendingBooks, initial: true) { _, ready in
+            if ready { showBooks = true }
+        }
+    }
+    private var folderNavigation: some View {
+        let counts = store.library.activeNotebookCountsByFolder
+        return VStack(alignment: .leading, spacing: 12) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack {
+                    Button("Folders") { section = .folders(nil) }.accessibilityIdentifier("folder-root")
+                    ForEach(currentFolderID.map { store.library.folderAncestors($0) } ?? []) { folder in
+                        Image(systemName: "chevron.right").font(.caption2)
+                        Button(folder.displayName) { section = .folders(folder.id) }
+                    }
+                }.font(.subheadline).padding(.vertical, 8)
+            }
+            if !childFolders.isEmpty {
+                Text("Notebook counts include subfolders.").font(.caption).foregroundStyle(Palette.muted)
+            }
+            ForEach(childFolders) { folder in
+                Button { section = .folders(folder.id) } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: "folder").font(.title2).foregroundStyle(Palette.accent)
+                        Text(folder.displayName).font(.system(size: 19, design: .serif)).foregroundStyle(Palette.ink)
+                        Spacer()
+                        Text("\(counts[folder.id, default: 0])").font(.caption).foregroundStyle(Palette.muted)
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(Palette.muted)
+                    }.padding(16).background(.white.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+                }.buttonStyle(.plain).accessibilityLabel("Open folder \(store.library.folderLabel(folder.id))")
+                    .accessibilityValue("\(counts[folder.id, default: 0]) notebooks including subfolders")
+                    .accessibilityIdentifier("open-folder-\(folder.id.uuidString)")
+                    .contextMenu {
+                        Button("Rename folder", systemImage: "pencil") { renamedFolder = folder.name; renamingFolder = folder.id }
+                        Button("Delete empty folder", systemImage: "trash", role: .destructive) {
+                            do { try store.deleteEmptyFolder(folder.id) } catch { store.error = error.localizedDescription }
+                        }
+                        Menu("Move folder") {
+                            Button("Top level") { moveFolder(folder.id, to: nil) }
+                            ForEach(store.library.orderedFolders.filter { !store.library.containsFolder($0.id, inside: folder.id) }) { target in
+                                Button(store.library.folderLabel(target.id)) { moveFolder(folder.id, to: target.id) }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+    private func moveFolder(_ id: UUID, to parentID: UUID?) {
+        do { try store.moveFolder(id, to: parentID) } catch { store.error = error.localizedDescription }
+    }
+    private func pageCaption(_ book: Notebook) -> String {
+        book.pages.isEmpty ? "No pages" : "Page \(book.coverPageIndex + 1) of \(book.pages.count)"
+    }
+    private func openQuickNote() {
+        openedPageID = nil; openedForReading = false; opened = store.createQuickNote()
+    }
+    private func export(_ book: Notebook) {
+        do { share = SharedFile(url: try PageRenderer.pdf(book: book, assets: store.assets, warm: store.library.preferences.warmPaper)) }
+        catch { store.error = error.localizedDescription }
+    }
+}
+
+struct LibraryCoverView: View {
+    let book: Notebook
+    let assets: URL
+
+    var body: some View {
+        let index = book.coverPageIndex
+        if NotebookPIN.isLocked(book.id) {
+            RoundedRectangle(cornerRadius: 5).fill(Palette.paper)
+                .overlay { Image(systemName: "lock").foregroundStyle(Palette.muted) }
+                .accessibilityLabel("Locked notebook")
+        } else if book.pages.indices.contains(index) {
+            let page = book.pages[index]
+            GeometryReader { geometry in
+                let scale = page.canvas.fitScale(in: geometry.size) * 2
+                Image(uiImage: PageRenderer.image(page: page, assets: assets, scale: max(0.05, scale)))
+                    .resizable().scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .background(Palette.paper)
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(Palette.ink.opacity(0.16)) }
+            .accessibilityHidden(true)
+        } else {
+            CoverView(book: book)
+        }
+    }
+}
+
+struct CoverView: View {
+    let book: Notebook
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 4).fill(Color(hex: book.color))
+                Canvas { context, size in
+                    for x in stride(from: 0.0, to: size.width, by: 2.2) {
+                        var p = Path(); p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x + 2, y: size.height)); context.stroke(p, with: .color(.white.opacity(0.05)), lineWidth: 0.5)
+                    }
+                    for y in stride(from: 0.0, to: size.height, by: 3.0) {
+                        var p = Path(); p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: size.width, y: y)); context.stroke(p, with: .color(.black.opacity(0.045)), lineWidth: 0.5)
+                    }
+                }.clipShape(RoundedRectangle(cornerRadius: 4))
+                Rectangle().fill(.black.opacity(0.12)).frame(width: 9)
+                Rectangle().fill(.black.opacity(0.17)).frame(width: 4).offset(x: geo.size.width - 20)
+                VStack(alignment: .leading, spacing: 8) {
+                    Spacer()
+                    Text(book.title).font(.system(size: geo.size.width * 0.13, weight: .regular, design: .serif))
+                    if geo.size.width > 100, !book.subtitle.isEmpty {
+                        Text(book.subtitle).font(.system(size: 8, design: .monospaced)).tracking(1).opacity(0.65)
+                    }
+                    Spacer().frame(height: geo.size.height * 0.09)
+                }.padding(.leading, geo.size.width * 0.14).padding(.trailing, 26).padding(.top, geo.size.height * 0.09).foregroundStyle(Color(hex: "#F3EFDF"))
+            }
+            .shadow(color: .black.opacity(0.14), radius: 7, x: 3, y: 6)
+            .overlay(alignment: .bottom) { Rectangle().fill(Color(hex: "#DDD8CA")).frame(height: 3).padding(.horizontal, 3).offset(y: 2) }
+        }
+    }
+}
+
+struct CreateNotebookView: View {
+    @ObservedObject var store: NotebookStore
+    var onCreate: (UUID) -> Void
+    @Environment(\.dismiss) var dismiss
+    @State private var title = ""
+    @State private var color = Palette.covers[0]
+    @State private var paper = Paper.ruled
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section { TextField("Notebook name", text: $title).accessibilityIdentifier("notebook-name"); Picker("Paper", selection: $paper) { ForEach(Paper.allCases) { Text($0.title).tag($0) } } }
+                Section { CoverView(book: Notebook(title: title.isEmpty ? "Untitled notebook" : title, color: color)).frame(width: 150, height: 208).frame(maxWidth: .infinity).padding(.vertical, 22) }.listRowBackground(Color.clear)
+                Section("Cover") { HStack { ForEach(Palette.covers, id: \.self) { hex in Button { color = hex } label: { Circle().fill(Color(hex: hex)).frame(width: 32, height: 32).overlay { if color == hex { Image(systemName: "checkmark").foregroundStyle(.white) } } }.buttonStyle(.plain).accessibilityLabel("Cover \(hex)") } } }
+            }
+            .scrollContentBackground(.hidden).background(Palette.desk)
+            .navigationTitle("New notebook").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Create") { let id = store.create(title: title, paper: paper, color: color); dismiss(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { onCreate(id) } }.fontWeight(.semibold) } }
+        }.presentationDetents([.large])
+    }
+}
+
+struct ActivitySheet: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: items, applicationActivities: nil) }
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}

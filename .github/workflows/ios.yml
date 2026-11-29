@@ -1,0 +1,59 @@
+name: Build and test Still
+run-name: Still Build 22
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  iphone:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Xcode
+        run: |
+          if [[ -d /Applications/Xcode_27.1.app/Contents/Developer ]]; then
+            echo DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer >> "$GITHUB_ENV"
+          fi
+          if ! command -v xcodegen >/dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          fi
+      - name: Build the device installer
+        run: |
+          bash scripts/build-ios-device.sh
+          mkdir -p dist
+          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-22-unsigned.ipa
+          cp native/build/device.*/device-build.json dist/
+          unzip -tq dist/Still-Build-22-unsigned.ipa
+          cd dist && shasum -a 256 Still-Build-22-unsigned.ipa > SHA256SUMS.txt
+      - name: Test notebook links and toolbar taps
+        run: |
+          device="$(xcrun simctl list devices available -j | python3 scripts/select-ios-simulator.py)"
+          xcrun simctl bootstatus "$device" -b
+          cd native
+          xcodegen generate --spec focused-project.yml --project .
+          xcodebuild -project Still.xcodeproj -scheme StillFocused -configuration Debug \
+            -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
+            -collect-test-diagnostics never -resultBundlePath "$RUNNER_TEMP/StillFocused.xcresult" \
+            ENABLE_TESTABILITY=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual test
+      - name: Record the simulator results
+        if: always()
+        run: |
+          if [[ -d "$RUNNER_TEMP/StillFocused.xcresult" ]]; then
+            xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/StillFocused.xcresult" > "$RUNNER_TEMP/test-summary.json"
+            cat "$RUNNER_TEMP/test-summary.json"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Simulator-results
+          path: ${{ runner.temp }}/test-summary.json
+          if-no-files-found: ignore
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Still-Build-22
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
