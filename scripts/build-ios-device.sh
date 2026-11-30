@@ -38,7 +38,7 @@ python3 scripts/prepare_ios_app_metadata.py \
 
 # Check the actual platform and executable before publishing anything as a device build.
 python3 - "$RUN_DIR" <<'PY'
-import hashlib, json, pathlib, plistlib, subprocess, sys
+import hashlib, json, pathlib, plistlib, re, subprocess, sys
 root = pathlib.Path(sys.argv[1])
 apps = list((root / 'Still-unsigned.xcarchive/Products/Applications').glob('*.app'))
 if len(apps) != 1 or apps[0].name != 'Still.app':
@@ -62,9 +62,13 @@ for filename in reader_files:
     packaged = app / filename
     if not packaged.is_file() or hashlib.sha256(packaged.read_bytes()).digest() != hashlib.sha256(expected).digest():
         sys.exit('Archive is missing or altered reader resource: ' + filename)
+project = pathlib.Path('native/project.yml').read_text()
+build_number = re.search(r"^\s*CURRENT_PROJECT_VERSION:\s*'([0-9]+)'\s*$", project, re.MULTILINE)
+if not build_number:
+    sys.exit('Missing build number in native/project.yml')
 if (info.get('CFBundleIdentifier'), info.get('CFBundleShortVersionString'), info.get('CFBundleVersion')) != (
-        'com.personal.still.notebook', '0.1.0', '22'):
-    sys.exit('Unexpected device app identifier or version')
+        'com.personal.still.notebook', '0.1.0', build_number.group(1)):
+    sys.exit('The device app identifier or version differs from the project')
 executable = info.get('CFBundleExecutable', '')
 if not executable or pathlib.Path(executable).name != executable:
     sys.exit('Invalid app executable name')
