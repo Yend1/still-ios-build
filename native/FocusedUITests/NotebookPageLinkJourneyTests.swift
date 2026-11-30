@@ -10,17 +10,9 @@ import XCTest
         assertPage("Page 2 of 2", in: app)
 
         tapButton("editor-more", in: app)
-        tapButton("editor-page-links", in: app)
-        let targetNotebook = app.buttons.matching(NSPredicate(
-            format: "identifier BEGINSWITH %@ AND label == %@", "link-notebook-", destination
-        )).firstMatch
-        waitForHittable(targetNotebook, in: app)
-        targetNotebook.tap()
-        let targetPage = app.buttons.matching(NSPredicate(
-            format: "identifier BEGINSWITH %@ AND label == %@", "link-page-", "Page 3"
-        )).firstMatch
-        waitForHittable(targetPage, in: app)
-        targetPage.tap()
+        tapButton("Page links", in: app)
+        tapButton(destination, in: app)
+        tapButton("Page 3", in: app)
 
         let placement = app.descendants(matching: .any)["page-link-placement"]
         waitForHittable(placement, in: app)
