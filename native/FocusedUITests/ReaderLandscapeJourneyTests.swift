@@ -3,15 +3,15 @@ import XCTest
 
 @MainActor
 final class ReaderLandscapeJourneyTests: XCTestCase {
-    func testNightEPUBReflowsAcrossRotationAndPageTurn() throws {
-        try exerciseReading(pageFit: "Fit whole page")
+    func testNightEPUBReflowsAcrossRotationAndPageTurn() async throws {
+        try await exerciseReading(pageFit: "Fit whole page")
     }
 
-    func testNightEPUBFillModeReflowsAcrossRotationAndPageTurn() throws {
-        try exerciseReading(pageFit: "Fill screen and pan")
+    func testNightEPUBFillModeReflowsAcrossRotationAndPageTurn() async throws {
+        try await exerciseReading(pageFit: "Fill screen and pan")
     }
 
-    private func exerciseReading(pageFit: String) throws {
+    private func exerciseReading(pageFit: String) async throws {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
@@ -24,20 +24,26 @@ final class ReaderLandscapeJourneyTests: XCTestCase {
         app.launchEnvironment["STILL_FOCUSED_EPUB"] = try Data(contentsOf: resource).base64EncodedString()
         app.launch()
 
-        assertPage(in: app, landscape: false, name: "Portrait on opening")
+        // Opening the imported book starts a new WebKit process on cold simulators.
+        let firstParagraph = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@",
+                                                                  "By the harbor we counted the red boats.")).firstMatch
+        XCTAssertTrue(firstParagraph.waitForExistence(timeout: 120), "Chapter text did not load. \(app.debugDescription)")
+        try await assertPage(in: app, landscape: false, name: "Portrait on opening")
         XCUIDevice.shared.orientation = .landscapeLeft
-        assertPage(in: app, landscape: true, name: "Landscape after rotation")
+        try await assertPage(in: app, landscape: true, name: "Landscape after rotation")
 
-        let initialProgress = readProgressAndDismissToolbar(in: app)
+        let initialProgress = showToolbar(in: app).label
+        try await hideToolbar(in: app)
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.56))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.56))
         start.press(forDuration: 0.1, thenDragTo: end)
-        let newProgress = readProgressAndDismissToolbar(in: app)
-        XCTAssertNotEqual(initialProgress, newProgress, "A swipe should advance the reading position.")
-        assertPage(in: app, landscape: true, name: "Landscape after turning")
+        let afterSwipe = showToolbar(in: app)
+        try await waitForProgress(afterSwipe, toChangeFrom: initialProgress)
+        try await hideToolbar(in: app)
+        try await assertPage(in: app, landscape: true, name: "Landscape after turning")
 
         XCUIDevice.shared.orientation = .portrait
-        assertPage(in: app, landscape: false, name: "Portrait after returning mid-chapter")
+        try await assertPage(in: app, landscape: false, name: "Portrait after returning mid-chapter")
 
         // The previous chapter's final column can have less text, but its margins
         // must remain intact when the reader scrolls all the way to that column.
@@ -45,20 +51,14 @@ final class ReaderLandscapeJourneyTests: XCTestCase {
         let midChapter = progress.label
         app.buttons["Bookmarks and chapters"].tap()
         let garden = app.buttons["Garden"]
-        XCTAssertTrue(garden.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(garden.waitForExistence(timeout: 15), app.debugDescription)
         garden.tap()
-        waitForProgress(progress, toChangeFrom: midChapter)
+        try await waitForProgress(progress, toChangeFrom: midChapter)
         let chapterTwo = progress.label
         app.buttons["Previous page"].tap()
-        waitForProgress(progress, toChangeFrom: chapterTwo)
-        hideToolbar(in: app)
-        assertPage(in: app, landscape: false, name: "Portrait final column", chapterEnd: true)
-    }
-
-    private func readProgressAndDismissToolbar(in app: XCUIApplication) -> String {
-        let label = showToolbar(in: app).label
-        hideToolbar(in: app)
-        return label
+        try await waitForProgress(progress, toChangeFrom: chapterTwo)
+        try await hideToolbar(in: app)
+        try await assertPage(in: app, landscape: false, name: "Portrait final column", chapterEnd: true)
     }
 
     private func showToolbar(in app: XCUIApplication) -> XCUIElement {
@@ -66,31 +66,44 @@ final class ReaderLandscapeJourneyTests: XCTestCase {
         let progress = app.staticTexts["reader-progress"]
         for _ in 0..<4 where !progress.exists {
             center.tap()
-            if progress.waitForExistence(timeout: 1) { break }
+            if progress.waitForExistence(timeout: 4) { break }
         }
         XCTAssertTrue(progress.exists, app.debugDescription)
         return progress
     }
 
-    private func waitForProgress(_ progress: XCUIElement, toChangeFrom label: String) {
-        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND label != %@", label),
-                                                object: progress)
-        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 8), .completed)
+    private func waitForProgress(_ progress: XCUIElement, toChangeFrom label: String) async throws {
+        let changed = try await eventually(timeout: 25) {
+            progress.exists && !progress.label.isEmpty && progress.label != label
+        }
+        XCTAssertTrue(changed, "The page turn did not advance from \(label).")
     }
 
-    private func hideToolbar(in app: XCUIApplication) {
+    private func hideToolbar(in app: XCUIApplication) async throws {
         let progress = app.staticTexts["reader-progress"]
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: progress)
-        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 5), .completed)
+        let hidden = try await eventually(timeout: 12) { !progress.exists }
+        XCTAssertTrue(hidden, "The progress toolbar remained visible.")
+    }
+
+    private func eventually(timeout: TimeInterval, _ condition: () -> Bool) async throws -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        repeat {
+            if condition() { return true }
+            try await Task.sleep(nanoseconds: 400_000_000)
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        return false
     }
 
     private func assertPage(in app: XCUIApplication, landscape: Bool, name: String, chapterEnd: Bool = false,
-                            file: StaticString = #filePath, line: UInt = #line) {
+                            file: StaticString = #filePath, line: UInt = #line) async throws {
         var details = ""
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            let image = app.screenshot().image
-            details = "Screenshot \(image.size), window \(app.windows.firstMatch.frame)"
+        var lastScreenshot: XCUIScreenshot?
+        let ready = try await eventually(timeout: 35) {
+            let screenshot = XCUIScreen.main.screenshot()
+            lastScreenshot = screenshot
+            let image = screenshot.image
+            details = "Screenshot \(image.size)"
             guard (image.size.width > image.size.height) == landscape,
                   let page = PagePixels(image: image) else { return false }
             // The reported pale strip began at 81% of the landscape display.
@@ -102,13 +115,12 @@ final class ReaderLandscapeJourneyTests: XCTestCase {
             return rightText.dark > 0.65 && rightText.ink > 0.007
                 && rightEdge.dark > 0.98 && rightEdge.ink < 0.002
                 && (chapterEnd || (lowerText.dark > 0.65 && lowerText.ink > 0.007))
-        }, object: nil)
-        let result = XCTWaiter.wait(for: [ready], timeout: 18)
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+        }
+        let attachment = XCTAttachment(screenshot: try XCTUnwrap(lastScreenshot))
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
-        XCTAssertEqual(result, .completed, "\(name): \(details)\n\(app.debugDescription)", file: file, line: line)
+        XCTAssertTrue(ready, "\(name): \(details), app \(app.frame)\n\(app.debugDescription)", file: file, line: line)
     }
 }
 

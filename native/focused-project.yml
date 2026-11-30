@@ -5,7 +5,10 @@ targets:
   StillFocusedTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [FocusedTests]
+    sources:
+      - path: FocusedTests
+      - path: FocusedUITests/Fixtures/Landscape.epub
+        buildPhase: resources
     dependencies:
       - target: Still
     settings:
