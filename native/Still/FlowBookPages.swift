@@ -64,6 +64,7 @@ final class FlowBookController: UIViewController, UIGestureRecognizerDelegate {
         super.viewDidLoad()
         view.backgroundColor = input.options.theme.background
         archive.web.backgroundColor = input.options.theme.background
+        archive.web.scrollView.contentInsetAdjustmentBehavior = .never
         view.addSubview(archive.web)
         archive.web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         archive.web.frame = view.bounds
@@ -192,7 +193,7 @@ final class FlowBookController: UIViewController, UIGestureRecognizerDelegate {
             let anchored = position
             view.backgroundColor = config.theme.background
             archive.web.backgroundColor = config.theme.background
-            try await layout(anchored, options: config)
+            try await layout(anchored, options: config, viewport: size)
             position.offset = anchored.offset
             layoutSize = size
             layoutOptions = config
@@ -203,16 +204,17 @@ final class FlowBookController: UIViewController, UIGestureRecognizerDelegate {
             switch action {
             case .turn(let delta): try await turn(delta)
             case .jump(let target, let anchor):
-                try await layout(target, anchor: anchor, options: input.options)
+                try await layout(target, anchor: anchor, options: input.options, viewport: viewport)
                 if anchor == nil { position.offset = target.offset }
                 publish()
             }
         }
     }
 
-    private func layout(_ destination: ReadingPosition, anchor: String? = nil, options: ReadingOptions) async throws {
+    private func layout(_ destination: ReadingPosition, anchor: String? = nil, options: ReadingOptions, viewport: CGSize) async throws {
         let section = min(input.book.pageCount - 1, max(0, destination.section))
         let settings: [String: Any] = [
+            "viewportWidth": viewport.width, "viewportHeight": viewport.height,
             "theme": options.theme.webValue, "size": options.fontSize, "font": options.font.webValue,
             "lineHeight": options.lineHeight, "margin": options.margin, "verticalMargin": max(16, Int(view.safeAreaInsets.top)),
             "fill": options.pageFit == .fill, "offset": destination.offset, "anchor": anchor ?? ""
@@ -245,7 +247,7 @@ final class FlowBookController: UIViewController, UIGestureRecognizerDelegate {
             self.page = next
             position.offset = next.offset
         } else {
-            try await layout(ReadingPosition(section: section, offset: delta < 0 ? -1 : 0), options: input.options)
+            try await layout(ReadingPosition(section: section, offset: delta < 0 ? -1 : 0), options: input.options, viewport: viewport)
         }
         if let previous, let next = try? await snapshot() {
             await animate(from: previous, to: next, forward: (delta > 0) != input.book.rightToLeft)
@@ -403,7 +405,7 @@ final class FlowBookController: UIViewController, UIGestureRecognizerDelegate {
                     page = restored
                     panAxes = restored.panAxes
                 } else {
-                    try await layout(origin, options: input.options)
+                    try await layout(origin, options: input.options, viewport: viewport)
                 }
                 if let foldViewport, fold === sheet, !stopped {
                     panAxes = try await archive.decode("return StillBook.restoreFixedViewport(state)", ["state": foldViewport])

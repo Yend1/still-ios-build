@@ -1,5 +1,5 @@
 name: Build and test Still
-run-name: Still Build 22
+run-name: Still Build 23
 on:
   workflow_dispatch:
     inputs:
@@ -31,13 +31,13 @@ jobs:
         run: |
           bash scripts/build-ios-device.sh
           mkdir -p dist
-          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-22-unsigned.ipa
+          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-23-unsigned.ipa
           cp native/build/device.*/device-build.json dist/
-          unzip -tq dist/Still-Build-22-unsigned.ipa
-          cd dist && shasum -a 256 Still-Build-22-unsigned.ipa > SHA256SUMS.txt
+          unzip -tq dist/Still-Build-23-unsigned.ipa
+          cd dist && shasum -a 256 Still-Build-23-unsigned.ipa > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Still-Build-22
+          name: Still-Build-23
           path: dist/
           if-no-files-found: error
           retention-days: 3
@@ -57,7 +57,7 @@ jobs:
           if ! command -v xcodegen >/dev/null; then
             HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
           fi
-      - name: Test notebook links and toolbar taps
+      - name: Test reader rotation, notebook links, and toolbar taps
         run: |
           device="$(xcrun simctl list devices available -j | python3 scripts/select-ios-simulator.py 27.1)"
           xcrun simctl bootstatus "$device" -b > "$RUNNER_TEMP/simulator-boot.log" 2>&1 &
@@ -81,16 +81,16 @@ jobs:
           path: ${{ runner.temp }}/test-summary.json
           if-no-files-found: ignore
           retention-days: 3
-      - name: Collect failed UI test details
-        if: failure()
+      - name: Collect simulator screenshots
+        if: always()
         run: |
           if [[ -d "$RUNNER_TEMP/StillFocused.xcresult" ]]; then
             xcrun xcresulttool export attachments --path "$RUNNER_TEMP/StillFocused.xcresult" --output-path "$RUNNER_TEMP/test-attachments" || true
           fi
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: always()
         with:
-          name: Failed-simulator-diagnostics
+          name: Simulator-screenshots
           path: ${{ runner.temp }}/test-attachments
           if-no-files-found: ignore
           retention-days: 1

@@ -16,7 +16,11 @@ targets:
   StillFocusedUITests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [FocusedUITests]
+    sources:
+      - path: FocusedUITests
+        excludes: [Fixtures]
+      - path: FocusedUITests/Fixtures
+        buildPhase: resources
     dependencies:
       - target: Still
     settings:

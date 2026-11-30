@@ -12,6 +12,10 @@ import LocalAuthentication
             _store = StateObject(wrappedValue: FocusedNotebookFixture.store(for: run))
             return
         }
+        if let root = FocusedReaderFixture.root {
+            _store = StateObject(wrappedValue: NotebookStore(root: root.appendingPathComponent("notebooks"), seed: false))
+            return
+        }
         #endif
         _store = StateObject(wrappedValue: NotebookStore())
     }
@@ -19,6 +23,8 @@ import LocalAuthentication
         #if DEBUG && targetEnvironment(simulator)
         if let run = FocusedNotebookFixture.runID {
             LinkedNotebookView(store: store, bookID: run, pageID: nil, reading: false)
+        } else if let root = FocusedReaderFixture.root {
+            FocusedReaderFixture(root: root)
         } else {
             LibraryView(store: store)
         }
