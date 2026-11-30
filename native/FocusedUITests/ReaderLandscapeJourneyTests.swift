@@ -90,10 +90,11 @@ final class ReaderLandscapeJourneyTests: XCTestCase {
         var details = ""
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             let image = app.screenshot().image
+            details = "Screenshot \(image.size), window \(app.windows.firstMatch.frame)"
             guard (image.size.width > image.size.height) == landscape,
                   let page = PagePixels(image: image) else { return false }
             // The reported pale strip began at 81% of the landscape display.
-            let bodyBand = chapterEnd ? 0.07..<0.52 : 0.20..<0.82
+            let bodyBand = chapterEnd ? 0.03..<0.40 : 0.20..<0.82
             let rightText = page.band(x: 0.83..<0.90, y: bodyBand)
             let rightEdge = page.band(x: 0.985..<0.998, y: bodyBand)
             let lowerText = page.band(x: 0.16..<0.80, y: 0.65..<0.87)
