@@ -156,7 +156,22 @@ import UIKit.UIGestureRecognizerSubclass
         if !isTurning && !isWriting { applyRememberedDensity() }
     } }
     var inputAccessibilityValue: String {
+        #if DEBUG && targetEnvironment(simulator)
+        if !coverInputTrace.isEmpty { return coverInputTrace.joined(separator: " / ") }
+        #endif
         return isWriting ? "Writing" : isTurning ? "Turning page" : ""
+    }
+    #if DEBUG && targetEnvironment(simulator)
+    @Published private var coverInputTrace: [String] = []
+    #endif
+    fileprivate func recordCoverInput(_ event: String) {
+        #if DEBUG && targetEnvironment(simulator)
+        guard ProcessInfo.processInfo.arguments.contains("--focused-closed-sticky-tests") else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.coverInputTrace = Array((self.coverInputTrace + [event]).suffix(12))
+        }
+        #endif
     }
     func recordInputEvent(_ event: String) {
     }
@@ -1021,6 +1036,13 @@ struct NotebookPageView: View {
 }
 
 struct CurlBook: UIViewControllerRepresentable {
+    private final class CoverWindowMount: UIView {
+        var windowChanged: ((UIWindow?) -> Void)?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            windowChanged?(window)
+        }
+    }
     @ObservedObject var store: NotebookStore
     @ObservedObject var session: WritingSession
     let bookID: UUID
@@ -1058,6 +1080,16 @@ struct CurlBook: UIViewControllerRepresentable {
         context.coordinator.dragTurn = drag
         context.coordinator.controller = controller
         if let page = context.coordinator.page(at: index) { controller.setViewControllers([page], direction: .forward, animated: false) }
+        if stickyPeel != nil {
+            let mount = CoverWindowMount(frame: .zero)
+            mount.isUserInteractionEnabled = false
+            mount.accessibilityElementsHidden = true
+            mount.windowChanged = { [weak coordinator = context.coordinator, weak controller] window in
+                guard let coordinator, let controller else { return }
+                coordinator.mountCoverInput(on: controller, in: window)
+            }
+            controller.view.addSubview(mount)
+        }
         context.coordinator.configureInput(controller)
         return controller
     }
@@ -1405,6 +1437,7 @@ struct CurlBook: UIViewControllerRepresentable {
                 guard !transitioning, !parent.session.isWriting, size.width > 0, size.height > 0 else { return }
                 stickyViewport = size
                 setTransitioning(true)
+                parent.session.recordCoverInput("begin \(Int(size.width))x\(Int(size.height))")
                 let localStart = controller.view.convert(drag.start, from: drag.view)
                 apply(.begin(contactHeight: localStart.y / size.height) { [weak self, weak controller] in
                     guard let self else { return }
@@ -1414,7 +1447,7 @@ struct CurlBook: UIViewControllerRepresentable {
                 })
             }
             guard let initialSize = stickyViewport else { return }
-            let resized = abs(size.width - initialSize.width) > 1 || abs(size.height - initialSize.height) > 1
+            let resized = StickyPeelPolicy.resized(from: initialSize, to: size)
             let progress = drag.travel / initialSize.width
             if !resized && (drag.state == .began || drag.state == .changed) {
                 apply(.follow(progress: progress))
@@ -1423,6 +1456,7 @@ struct CurlBook: UIViewControllerRepresentable {
             stickyViewport = nil
             let commit = StickyPeelPolicy.shouldFile(progress: progress, velocity: drag.velocity / initialSize.width,
                                                      cancelled: resized || drag.state != .ended)
+            parent.session.recordCoverInput("lift \(Int(progress * 100))% \(commit ? "file" : "return")")
             apply(.release(progress: progress, commit: commit))
         }
         @objc func finishPagePan(_ recognizer: UIPanGestureRecognizer) {
@@ -1436,19 +1470,35 @@ struct CurlBook: UIViewControllerRepresentable {
             parent.turnPage?(direction)
         }
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard touch.type == .direct, !transitioning, !parent.spread, !parent.session.isWriting, !parent.session.stickyShelf.isOpen, parent.session.pageLinkPlacement == nil,
-                  let view = gestureRecognizer.view else { return false }
+            guard touch.type == .direct, let view = gestureRecognizer.view else { return false }
+            let stopped = transitioning || parent.spread || parent.session.isWriting || parent.session.stickyShelf.isOpen || parent.session.pageLinkPlacement != nil
+            if stopped {
+                if parent.stickyPeel != nil { parent.session.recordCoverInput("blocked turn:\(transitioning) spread:\(parent.spread) ink:\(parent.session.isWriting) shelf:\(parent.session.stickyShelf.isOpen) link:\(parent.session.pageLinkPlacement != nil)") }
+                return false
+            }
             if parent.stickyPeel != nil {
-                guard parent.stickyInputEnabled, let sheet = controller?.view, sheet.window != nil else { return false }
+                guard parent.stickyInputEnabled, let sheet = controller?.view, sheet.window != nil else {
+                    parent.session.recordCoverInput("blocked editor:\(parent.stickyInputEnabled) window:\(controller?.view.window != nil)")
+                    return false
+                }
                 let point = touch.location(in: sheet)
-                guard sheet.bounds.contains(point), !parent.stickyControlFrames.contains(where: { $0.contains(point) }) else { return false }
+                let control = parent.stickyControlFrames.contains(where: { $0.contains(point) })
+                guard sheet.bounds.contains(point), !control else {
+                    parent.session.recordCoverInput("outside \(Int(point.x)),\(Int(point.y)) control:\(control)")
+                    return false
+                }
+                // A PencilKit/SwiftUI input view can itself be represented by
+                // a control. Taps and Pencil stay with their real recipients.
+                // The known toolbar hit boxes above exclude actual commands.
+                parent.session.recordCoverInput("contact \(Int(point.x)),\(Int(point.y)) window:\(view is UIWindow)")
+                return true
             }
             var hit = touch.view
             while let candidate = hit {
                 if candidate is UIControl { return false }
                 hit = candidate.superview
             }
-            return parent.stickyPeel != nil || PageTurnPolicy.isAtEdge(touch.location(in: view).x, width: view.bounds.width)
+            return PageTurnPolicy.isAtEdge(touch.location(in: view).x, width: view.bounds.width)
         }
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
             parent.stickyPeel != nil && gestureRecognizer === dragTurn
@@ -1458,6 +1508,15 @@ struct CurlBook: UIViewControllerRepresentable {
             let travel = pan.translation(in: pan.view)
             let movement = travel == .zero ? pan.velocity(in: pan.view) : travel
             return abs(movement.x) > abs(movement.y) * 1.25
+        }
+        func mountCoverInput(on controller: UIPageViewController, in window: UIWindow?) {
+            guard parent.stickyPeel != nil, let drag = dragTurn else { return }
+            let target: UIView = window ?? controller.view
+            guard drag.view !== target else { return }
+            drag.view?.removeGestureRecognizer(drag)
+            drag.cancelsTouchesInView = false
+            target.addGestureRecognizer(drag)
+            parent.session.recordCoverInput(window == nil ? "detach" : "mounted")
         }
         func configureInput(_ controller: UIPageViewController) {
             guard !transitioning else { return }
@@ -1469,11 +1528,7 @@ struct CurlBook: UIViewControllerRepresentable {
             // A sheet moves with the contact. Listening from the stable window
             // keeps SwiftUI's transform, scroll containers and the editable
             // canvas from removing the recognizer's original touch target.
-            if parent.stickyPeel != nil, let window = controller.view.window,
-               let drag = dragTurn, drag.view !== window {
-                drag.view?.removeGestureRecognizer(drag)
-                window.addGestureRecognizer(drag)
-            }
+            if parent.stickyPeel != nil { mountCoverInput(on: controller, in: controller.view.window) }
             dragTurn?.requiresInwardEdgeDrag = parent.stickyPeel == nil
             dragTurn?.tracksMovingSheet = parent.stickyPeel != nil
             dragTurn?.isEnabled = canTurn && (parent.animated || parent.stickyPeel != nil)

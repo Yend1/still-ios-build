@@ -6,13 +6,13 @@ on:
       task:
         description: Build the installer, run the simulator checks, or do both
         type: choice
-        options: [both, installer, tests, reader-tests, ink-update, ink-tests, shred-update, shred-tests]
+        options: [both, installer, tests, reader-tests, ink-update, ink-tests, shred-update, shred-tests, cover-update, cover-tests]
         default: both
 permissions:
   contents: read
 jobs:
   installer:
-    if: inputs.task == 'both' || inputs.task == 'installer' || inputs.task == 'ink-update' || inputs.task == 'shred-update'
+    if: inputs.task == 'both' || inputs.task == 'installer' || inputs.task == 'ink-update' || inputs.task == 'shred-update' || inputs.task == 'cover-update'
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
@@ -46,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(inputs.task == 'reader-tests' && '["reader"]' || (startsWith(inputs.task, 'ink-') || startsWith(inputs.task, 'shred-')) && '["notebook"]' || '["notebook","reader"]') }}
+        suite: ${{ fromJSON(inputs.task == 'reader-tests' && '["reader"]' || (startsWith(inputs.task, 'ink-') || startsWith(inputs.task, 'shred-') || startsWith(inputs.task, 'cover-')) && '["notebook"]' || '["notebook","reader"]') }}
     runs-on: xcode-27
     timeout-minutes: 40
     steps:
@@ -73,6 +73,9 @@ jobs:
           elif [[ "${{ inputs.task }}" == shred-* ]]; then
             test_args+=(-only-testing:StillFocusedTests/ShredderRunTests -only-testing:StillFocusedTests/ShredderStoreTests
                        -only-testing:StillFocusedTests/ShredderBinTests -only-testing:StillFocusedUITests/ShredderJourneyTests)
+          elif [[ "${{ inputs.task }}" == cover-* ]]; then
+            test_args+=(-only-testing:StillFocusedTests/RecentClosedNotesTests -only-testing:StillFocusedUITests/ClosedStickyShelfJourneyTests -only-testing:StillFocusedUITests/ClosedCoverPenJourneyTests
+                       -only-testing:StillFocusedUITests/ShredderJourneyTests)
           elif [[ "${{ inputs.task }}" == ink-* ]]; then
             test_args+=(-only-testing:StillFocusedTests/HeldInkShapeTests -only-testing:StillFocusedTests/PencilShapeHoldTests
                        -only-testing:StillFocusedTests/RecentClosedNotesTests -only-testing:StillFocusedTests/CoverPenSettingsTests
@@ -80,28 +83,13 @@ jobs:
                        -only-testing:StillFocusedUITests/ClosedStickyShelfJourneyTests -only-testing:StillFocusedUITests/ClosedCoverPenJourneyTests
                        -only-testing:StillFocusedTests/ShredderRunTests -only-testing:StillFocusedTests/ShredderStoreTests
                        -only-testing:StillFocusedTests/ShredderBinTests -only-testing:StillFocusedUITests/ShredderJourneyTests)
-            python3 ../scripts/record-sticky-demo.py "$device" &
-            recorder=$!
           else
             test_args+=(-skip-testing:StillFocusedUITests/ReaderLandscapeJourneyTests)
           fi
-          failed=0
           xcodebuild "${test_args[@]}" -project Still.xcodeproj -scheme StillFocused -configuration Debug \
             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
             -collect-test-diagnostics never -resultBundlePath "$RUNNER_TEMP/StillFocused.xcresult" \
-            ENABLE_TESTABILITY=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual test || failed=$?
-          if [[ -n "${recorder:-}" ]]; then
-            touch "$RUNNER_TEMP/sticky-tests-finished"
-            wait "$recorder" || failed=1
-          fi
-          exit "$failed"
-      - uses: actions/upload-artifact@v4
-        if: always() && startsWith(inputs.task, 'ink-') && matrix.suite == 'notebook'
-        with:
-          name: Closed-sticky-motion
-          path: ${{ runner.temp }}/sticky-demo/
-          if-no-files-found: error
-          retention-days: 3
+            ENABLE_TESTABILITY=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual test
       - name: Record the simulator results
         if: always()
         run: |
@@ -129,3 +117,13 @@ jobs:
           path: ${{ runner.temp }}/test-attachments
           if-no-files-found: ignore
           retention-days: 1
+      - name: Collect the two cover recordings
+        if: always() && (startsWith(inputs.task, 'ink-') || startsWith(inputs.task, 'cover-')) && matrix.suite == 'notebook'
+        run: python3 scripts/record-sticky-demo.py collect "$RUNNER_TEMP/test-attachments" "$RUNNER_TEMP/sticky-demo"
+      - uses: actions/upload-artifact@v4
+        if: always() && (startsWith(inputs.task, 'ink-') || startsWith(inputs.task, 'cover-')) && matrix.suite == 'notebook'
+        with:
+          name: Closed-sticky-motion
+          path: ${{ runner.temp }}/sticky-demo/
+          if-no-files-found: error
+          retention-days: 3

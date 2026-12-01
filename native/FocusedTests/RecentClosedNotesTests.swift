@@ -21,6 +21,13 @@ import XCTest
         }
     }
 
+    func testMinorCoverInsetsPreserveTheDragButRotationCancelsIt() {
+        let portraitCard = CGSize(width: 427, height: 405)
+        XCTAssertFalse(StickyPeelPolicy.resized(from: portraitCard, to: CGSize(width: 425, height: 409)))
+        XCTAssertTrue(StickyPeelPolicy.resized(from: portraitCard, to: CGSize(width: 271, height: 310)))
+        XCTAssertTrue(StickyPeelPolicy.resized(from: portraitCard, to: CGSize(width: 339, height: 399)))
+    }
+
     func testThumbnailFitsPageAndShowsPencilFinelinerAndHighlightAtTheirPageCoordinates() throws {
         var page = NotePage(stickyColor: "#FFFFFF", paper: .blank)
         let pencilPath = [CGPoint(x: 82, y: 140), CGPoint(x: 305, y: 140)]

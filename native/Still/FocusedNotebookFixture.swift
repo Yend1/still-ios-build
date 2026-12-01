@@ -107,14 +107,18 @@ struct FocusedClosedCover: View {
                     .frame(width: width, height: width / ratio)
                     .clipped()
                     .position(x: screen.size.width / 2, y: screen.size.height / 2)
-                    .overlay(alignment: .topTrailing) {
-                        // Flip the test viewport without replacing the editor on simulator models locked to portrait.
+                    .overlay(alignment: .bottomLeading) {
+                        // The Duo reserves the upper-right rail for system controls.
+                        // Keep the simulator-only rotation target in our window at the foot of the cover.
                         Button { testRotated.toggle() } label: {
-                            Color.clear.frame(width: 36, height: 32).contentShape(Rectangle())
+                            Color.clear.frame(width: 32, height: 30).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Rotate simulator cover")
                         .accessibilityIdentifier("focused-rotate-cover")
+                        .accessibilityValue(landscape ? "Landscape" : "Portrait")
+                        .padding(.leading, 10)
+                        .padding(.bottom, 17)
                     }
             }
             .ignoresSafeArea()

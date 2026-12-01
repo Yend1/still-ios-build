@@ -116,7 +116,8 @@ private struct ShredderBundle: View {
                 Spacer(minLength: 4)
                 Button { run.toggleMotor() } label: {
                     Label(run.motorOn ? "Stop motor" : "Start motor", systemImage: run.motorOn ? "stop.fill" : "power")
-                        .font(.subheadline.weight(.semibold)).padding(.horizontal, 12).frame(minHeight: 42)
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 12).frame(minHeight: 42)
                 }
                 .buttonStyle(.borderedProminent).tint(run.motorOn ? Color(hex: "#863D30") : Color(hex: "#365D50"))
                 .accessibilityValue(run.motorOn ? "On" : "Off").accessibilityIdentifier("shredder-motor")

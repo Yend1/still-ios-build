@@ -24,7 +24,7 @@ import XCTest
         XCTAssertEqual(card.value as? String, "Groceries")
         assertPortrait(app, in: app.frame)
 
-        swipeWritingCard(app, card: card)
+        swipeWritingCard(app, card: card, towardRight: false)
         waitForHittable(archived, in: app)
         XCTAssertNotEqual(card.value as? String, "Groceries")
         archived.tap()
@@ -70,7 +70,7 @@ import XCTest
         try recordNoteSwitch(app: app, card: card, archived: app.buttons["closed-recent-\(id)"], cover: cover)
     }
 
-    private func swipeWritingCard(_ app: XCUIApplication, card: XCUIElement) {
+    private func swipeWritingCard(_ app: XCUIApplication, card: XCUIElement, towardRight: Bool) {
         let canvas = card.descendants(matching: .any)["pencilkit-canvas"].firstMatch
         XCTAssertTrue(canvas.waitForExistence(timeout: 8))
         // The paper peels with the finger. Use coordinates anchored to the stationary window,
@@ -79,27 +79,22 @@ import XCTest
         let area = canvas.frame.intersection(card.frame).intersection(app.frame)
         let y = area.midY - app.frame.minY
         let x = area.minX - app.frame.minX
-        let from = origin.withOffset(CGVector(dx: x + area.width * 0.86, dy: y))
-        let to = origin.withOffset(CGVector(dx: x + area.width * 0.12, dy: y))
+        let from = origin.withOffset(CGVector(dx: x + area.width * (towardRight ? 0.22 : 0.66), dy: y))
+        let to = origin.withOffset(CGVector(dx: x + area.width * (towardRight ? 0.96 : 0.02), dy: y))
         from.press(forDuration: 0.12, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.16)
+        let tools = app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Show tools", "Hide tools")).firstMatch
+        let input = tools.exists ? (tools.value as? String ?? "(no trace)") : "(no tools button)"
+        attachText("From \(from.screenPoint) to \(to.screenPoint)\nCanvas \(area)\n\(input)", name: "Cover swipe input")
     }
 
     private func recordNoteSwitch(app: XCUIApplication, card: XCUIElement, archived: XCUIElement, cover: CGRect) throws {
-        // The host records only this transaction. Each test runner has a private Simulator data container.
-        let documents = try XCTUnwrap(FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first)
-        try FileManager.default.createDirectory(at: documents, withIntermediateDirectories: true)
         let orientation = cover.width > cover.height ? "landscape" : "portrait"
-        let cue = documents.appendingPathComponent("still-sticky-demo-\(orientation)-\(UUID().uuidString)")
         let screen = app.frame
         let crop = [(cover.minX - screen.minX) / screen.width, (cover.minY - screen.minY) / screen.height,
                     cover.width / screen.width, cover.height / screen.height].map { Double($0) }
-        try JSONEncoder().encode(crop).write(to: cue.appendingPathExtension("start"), options: .atomic)
-        let ready = cue.appendingPathExtension("ready")
-        let deadline = Date().addingTimeInterval(10)
-        while !FileManager.default.fileExists(atPath: ready.path) && Date() < deadline { Thread.sleep(forTimeInterval: 0.07) }
         Thread.sleep(forTimeInterval: 0.65)
         let swipe = Date().timeIntervalSince1970
-        swipeWritingCard(app, card: card)
+        swipeWritingCard(app, card: card, towardRight: orientation == "portrait")
         XCTAssertTrue(archived.waitForExistence(timeout: 8))
         Thread.sleep(forTimeInterval: 0.75)
         let tap = Date().timeIntervalSince1970
@@ -107,8 +102,11 @@ import XCTest
         let reopened = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in card.value as? String == "Groceries" }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [reopened], timeout: 8), .completed)
         Thread.sleep(forTimeInterval: 0.7)
-        try JSONEncoder().encode([swipe, tap, Date().timeIntervalSince1970]).write(to: cue.appendingPathExtension("stop"), options: .atomic)
-
+        let data = try JSONEncoder().encode(["crop": crop, "events": [swipe, tap, Date().timeIntervalSince1970]])
+        let timing = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+        timing.name = "Sticky motion timing \(orientation)"
+        timing.lifetime = .keepAlways
+        add(timing)
     }
 
     func testLandscapeCoverFitsAndARecentNoteCanReopen() throws {
@@ -196,12 +194,18 @@ import XCTest
     private func measureCoverFormat(_ format: String, in app: XCUIApplication) throws -> CGRect {
         let viewport = app.descendants(matching: .any)["focused-closed-viewport"].firstMatch
         XCTAssertTrue(viewport.waitForExistence(timeout: 12), app.debugDescription)
+        let expected: CGFloat = format == "portrait" ? 900.0 / 1280.0 : 1280.0 / 900.0
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard let value = viewport.value as? String else { return false }
+            let parts = value.split(separator: ",").compactMap { Double(String($0)) }
+            return parts.count == 4 && parts[3] > 0 && abs(CGFloat(parts[2] / parts[3]) - expected) < 0.001
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 10), .completed, app.debugDescription)
         let raw = try XCTUnwrap(viewport.value as? String)
         let numbers = raw.split(separator: ",").compactMap { Double(String($0)) }.map { CGFloat($0) }
         XCTAssertEqual(numbers.count, 4, raw)
         let bounds = CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
         attachText("Global SwiftUI bounds \(bounds)\nAX group bounds \(viewport.frame)\nFull simulator window \(app.frame)", name: "\(format) viewport measurements")
-        let expected: CGFloat = format == "portrait" ? 900.0 / 1280.0 : 1280.0 / 900.0
         XCTAssertEqual(bounds.width / bounds.height, expected, accuracy: 0.001)
         XCTAssertTrue(app.frame.insetBy(dx: -1, dy: -1).contains(bounds), "\(bounds) vs \(app.frame)")
         return bounds

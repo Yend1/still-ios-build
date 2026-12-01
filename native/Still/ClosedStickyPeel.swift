@@ -8,6 +8,11 @@ enum StickyPeelEvent {
 }
 
 enum StickyPeelPolicy {
+    static func resized(from old: CGSize, to new: CGSize) -> Bool {
+        (old.width > old.height) != (new.width > new.height)
+            || abs(old.width - new.width) > max(12, old.width * 0.08)
+            || abs(old.height - new.height) > max(12, old.height * 0.08)
+    }
     /// Signed fractions of a card width, and widths per second. A tiny flick
     /// or lifting while pulling the sheet back must never file the note.
     static func shouldFile(progress: CGFloat, velocity: CGFloat, cancelled: Bool) -> Bool {
@@ -55,9 +60,9 @@ struct ClosedStickyPeelCard<Editor: View>: View {
                     .opacity(reduceMotion ? 1 - min(1, Double(abs(progress)) * 0.82) :
                                 1 - min(1, max(0, Double(abs(progress) - 0.86) / 0.32)))
             }
-            .onChange(of: size) { _, _ in
+            .onChange(of: size) { old, new in
                 // A rotation changes both the card's width and the physical drag axis.
-                interrupt()
+                if StickyPeelPolicy.resized(from: old, to: new) { interrupt() }
             }
         }
         .onDisappear { interrupt() }

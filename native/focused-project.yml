@@ -37,4 +37,7 @@ schemes:
         Still: all
     test:
       config: Debug
+      captureScreenshotsAutomatically: true
+      deleteScreenshotsWhenEachTestSucceeds: false
+      preferredScreenCaptureFormat: screenRecording
       targets: [StillFocusedTests, StillFocusedUITests]
