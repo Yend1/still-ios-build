@@ -4,9 +4,10 @@ import SwiftUI
 
 enum FocusedNotebookFixture {
     static let closedCover = ProcessInfo.processInfo.arguments.contains("--focused-closed-sticky-tests")
+    static let shredderLibrary = ProcessInfo.processInfo.arguments.contains("--focused-shredder-tests")
     static let runID: UUID? = {
         let process = ProcessInfo.processInfo
-        guard closedCover || process.arguments.contains("--focused-notebook-tests"),
+        guard closedCover || shredderLibrary || process.arguments.contains("--focused-notebook-tests"),
               let value = process.environment["STILL_FOCUSED_RUN"] else { return nil }
         return UUID(uuidString: value)
     }()
@@ -21,7 +22,9 @@ enum FocusedNotebookFixture {
             return store
         }
         if store.notebook(runID) == nil {
-            let source = Notebook(id: runID, title: "Index", pages: [.devicePaper(.ruled), .devicePaper(.ruled)])
+            var firstPage = NotePage.devicePaper(.ruled)
+            if shredderLibrary { firstPage.text = "Weekend list\nPick up envelopes\nReturn library books" }
+            let source = Notebook(id: runID, title: "Index", pages: [firstPage, .devicePaper(.ruled)])
             let target = Notebook(title: "Project notes", lastPage: 1,
                                   pages: [.devicePaper(.ruled), .devicePaper(.ruled), .devicePaper(.ruled)])
             store.library = Library(notebooks: [source, target], folders: [], folderNodes: [])

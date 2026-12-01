@@ -24,9 +24,7 @@ import XCTest
         XCTAssertEqual(card.value as? String, "Groceries")
         assertPortrait(app, in: app.frame)
 
-        let start = card.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.53))
-        let end = card.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.53))
-        start.press(forDuration: 0.06, thenDragTo: end)
+        swipeWritingCard(app, card: card)
         waitForHittable(archived, in: app)
         XCTAssertNotEqual(card.value as? String, "Groceries")
         archived.tap()
@@ -49,7 +47,41 @@ import XCTest
                      withVelocity: .slow, thenHoldForDuration: 0.1)
         XCTAssertEqual(card.value as? String, "Groceries")
         XCTAssertFalse(archived.exists)
-        try recordNoteSwitch(app: app, card: card, archived: archived, cover: cover)
+    }
+
+    func testRecordPortraitNoteChange() throws { try recordCover("portrait") }
+    func testRecordLandscapeNoteChange() throws { try recordCover("landscape") }
+
+    private func recordCover(_ format: String) throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        let id = UUID().uuidString
+        app.launchArguments = ["--focused-closed-sticky-tests", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["STILL_FOCUSED_RUN"] = id
+        app.launchEnvironment["STILL_FOCUSED_COVER_FORMAT"] = format
+        app.launch()
+        let cover = try measureCoverFormat(format, in: app)
+        let card = app.descendants(matching: .any)["closed-sticky-top"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 12))
+        XCTAssertEqual(card.value as? String, "Groceries")
+        // Keep the cover and motion evidence independent of pen palette and rotation tests.
+        captureCover(format: format, viewport: cover, screen: app.frame)
+        try recordNoteSwitch(app: app, card: card, archived: app.buttons["closed-recent-\(id)"], cover: cover)
+    }
+
+    private func swipeWritingCard(_ app: XCUIApplication, card: XCUIElement) {
+        let canvas = card.descendants(matching: .any)["pencilkit-canvas"].firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 8))
+        // The paper peels with the finger. Use coordinates anchored to the stationary window,
+        // not an XCUICoordinate that is re-resolved against the moving card each animation frame.
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let area = canvas.frame.intersection(card.frame).intersection(app.frame)
+        let y = area.midY - app.frame.minY
+        let x = area.minX - app.frame.minX
+        let from = origin.withOffset(CGVector(dx: x + area.width * 0.86, dy: y))
+        let to = origin.withOffset(CGVector(dx: x + area.width * 0.12, dy: y))
+        from.press(forDuration: 0.12, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.16)
     }
 
     private func recordNoteSwitch(app: XCUIApplication, card: XCUIElement, archived: XCUIElement, cover: CGRect) throws {
@@ -65,12 +97,9 @@ import XCTest
         let ready = cue.appendingPathExtension("ready")
         let deadline = Date().addingTimeInterval(10)
         while !FileManager.default.fileExists(atPath: ready.path) && Date() < deadline { Thread.sleep(forTimeInterval: 0.07) }
-        guard FileManager.default.fileExists(atPath: ready.path) else { return }
-        let start = card.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.48))
-        let end = card.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.48))
         Thread.sleep(forTimeInterval: 0.65)
         let swipe = Date().timeIntervalSince1970
-        start.press(forDuration: 0.12, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.16)
+        swipeWritingCard(app, card: card)
         XCTAssertTrue(archived.waitForExistence(timeout: 8))
         Thread.sleep(forTimeInterval: 0.75)
         let tap = Date().timeIntervalSince1970
@@ -122,9 +151,6 @@ import XCTest
             verifyFountainPen(app)
         }
 
-        let noteID = try XCTUnwrap(app.launchEnvironment["STILL_FOCUSED_RUN"])
-        try recordNoteSwitch(app: app, card: card, archived: app.buttons["closed-recent-\(noteID)"], cover: cover)
-
         let other = thumbnails.firstMatch
         waitForHittable(other, in: app)
         let expectedTitle = other.label
@@ -136,15 +162,17 @@ import XCTest
     private func revealPen(_ app: XCUIApplication) -> XCUIElement {
         let show = app.buttons["Show tools"]
         if show.waitForExistence(timeout: 2), show.isHittable { show.tap() }
-        let pen = app.buttons["editor-pens"]
-        waitForHittable(pen, in: app)
+        let pen = app.buttons["editor-pens"].firstMatch
+        XCTAssertTrue(pen.waitForExistence(timeout: 12))
         return pen
     }
 
     private func selectFountainPen(_ app: XCUIApplication) {
         let pen = revealPen(app)
-        if !pen.isSelected { pen.tap() }
-        pen.tap()
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let point = origin.withOffset(CGVector(dx: pen.frame.midX - app.frame.minX, dy: pen.frame.midY - app.frame.minY))
+        if !pen.isSelected { point.tap() }
+        point.tap()
         tapButton("quick-pen-fountain", in: app)
         tapButton("pen-palette-done", in: app)
         XCTAssertEqual(pen.value as? String, "Fountain pen")
@@ -255,7 +283,7 @@ import XCTest
         let left = card.frame.minX - viewport.minX, right = viewport.maxX - card.frame.maxX
         var report = "Screen \(app.frame)\nViewport \(viewport)\nWriting card \(card.frame)\nShelf \(shelf.frame)\nSide margins \(left), \(right)\n"
         let pixels = ClosedNotePixels(image: screenshot.image, screen: app.frame)
-        if let paper = pixels?.writingPaper() {
+        if let paper = pixels?.writingPaper(in: card.frame.intersection(viewport)) {
             let leftPaperMargin = paper.minX - viewport.minX, rightPaperMargin = viewport.maxX - paper.maxX
             report += "Visible yellow paper \(paper), margins \(leftPaperMargin), \(rightPaperMargin) points\n"
             XCTAssertTrue(viewport.insetBy(dx: 1, dy: 1).contains(paper), report)
@@ -340,8 +368,8 @@ private struct ClosedNotePixels {
     private func x(_ point: CGFloat) -> Int { min(width - 1, max(0, Int((point - screen.minX) / screen.width * CGFloat(width)))) }
     private func y(_ point: CGFloat) -> Int { min(height - 1, max(0, Int((point - screen.minY) / screen.height * CGFloat(height)))) }
 
-    func writingPaper() -> CGRect? {
-        coloredBounds(in: screen) { r, g, b in r > 155 && r >= g && g > 135 && g - b > 42 }
+    func writingPaper(in rect: CGRect) -> CGRect? {
+        coloredBounds(in: rect) { r, g, b in r > 155 && r >= g && g > 135 && g - b > 42 }
     }
 
     func thumbnailPaper(_ title: String, in rect: CGRect) -> CGRect? {

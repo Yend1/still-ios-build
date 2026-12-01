@@ -53,6 +53,7 @@ struct LibraryView: View {
     @State private var showCreate = false
     @State private var showSettings = false
     @State private var showBooks = false
+    @State private var showShredder = false
     @State private var pendingBookFiles: [URL] = []
     @State private var importing = false
     @State private var importingLibrary = false
@@ -113,7 +114,7 @@ struct LibraryView: View {
     }
 
     private var captureBusy: Bool {
-        opened != nil || showCreate || showSettings || showBooks || importing || libraryRequest != nil
+        opened != nil || showCreate || showSettings || showBooks || showShredder || importing || libraryRequest != nil
             || share != nil || epubRequest != nil || remarkableRequest != nil || originalLayerRecovery != nil
             || addingFolder || renamingFolder != nil || importedLibraryCount != nil
             || choosingRecoveryFiles || showingRecoveryFiles
@@ -163,6 +164,15 @@ struct LibraryView: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("Books")
                         .accessibilityIdentifier("open-bookshelf")
+                        Button { searchFocused = false; showShredder = true } label: {
+                            VStack(spacing: 4) {
+                                Image(systemName: "scissors").font(.system(size: 17, weight: .medium))
+                                Text("Shredder").font(.caption2.weight(.semibold))
+                            }.frame(minWidth: 48, minHeight: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Shredder")
+                        .accessibilityIdentifier("library-shredder")
                         Button { showSettings = true } label: { Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44) }.accessibilityLabel("Settings")
                     }
                     HStack {
@@ -270,6 +280,7 @@ struct LibraryView: View {
                                     }
                                     if !NotebookPIN.isLocked(book.id) {
                                         Button("Export PDF", systemImage: "square.and.arrow.up") { export(book) }
+                                        ShredMarkButton(store: store, bookID: book.id)
                                     }
                                     Button("Move to trash", systemImage: "trash", role: .destructive) { store.edit(book.id) { $0.deletedAt = Date() } }
                                 }
@@ -322,6 +333,7 @@ struct LibraryView: View {
             } }
             .sheet(isPresented: $showSettings) { SettingsView(store: store) }
             .fullScreenCover(isPresented: $showBooks) { BookshelfView(pendingFiles: $pendingBookFiles) }
+            .fullScreenCover(isPresented: $showShredder) { ShredderScreen(store: store) }
             .sheet(item: $share) { ActivitySheet(items: [$0.url]) }
             .sheet(item: $originalLayerRecovery) { book in
                 NotebookLayerRecoverySheet(store: store, book: book)

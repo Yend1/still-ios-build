@@ -1,5 +1,5 @@
 name: Build and test Still
-run-name: Still Build 24
+run-name: Still Build 25
 on:
   workflow_dispatch:
     inputs:
@@ -31,13 +31,13 @@ jobs:
         run: |
           bash scripts/build-ios-device.sh
           mkdir -p dist
-          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-24-unsigned.ipa
+          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-25-unsigned.ipa
           cp native/build/device.*/device-build.json dist/
-          unzip -tq dist/Still-Build-24-unsigned.ipa
-          cd dist && shasum -a 256 Still-Build-24-unsigned.ipa > SHA256SUMS.txt
+          unzip -tq dist/Still-Build-25-unsigned.ipa
+          cd dist && shasum -a 256 Still-Build-25-unsigned.ipa > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Still-Build-24
+          name: Still-Build-25
           path: dist/
           if-no-files-found: error
           retention-days: 3
@@ -74,7 +74,9 @@ jobs:
             test_args+=(-only-testing:StillFocusedTests/HeldInkShapeTests -only-testing:StillFocusedTests/PencilShapeHoldTests
                        -only-testing:StillFocusedTests/RecentClosedNotesTests -only-testing:StillFocusedTests/CoverPenSettingsTests
                        -only-testing:StillFocusedTests/NotebookRainTests -only-testing:StillFocusedUITests/NotebookRainUITests
-                       -only-testing:StillFocusedUITests/ClosedStickyShelfJourneyTests -only-testing:StillFocusedUITests/ClosedCoverPenJourneyTests)
+                       -only-testing:StillFocusedUITests/ClosedStickyShelfJourneyTests -only-testing:StillFocusedUITests/ClosedCoverPenJourneyTests
+                       -only-testing:StillFocusedTests/ShredderRunTests -only-testing:StillFocusedTests/ShredderStoreTests
+                       -only-testing:StillFocusedTests/ShredderBinTests -only-testing:StillFocusedUITests/ShredderJourneyTests)
             python3 ../scripts/record-sticky-demo.py "$device" &
             recorder=$!
           else

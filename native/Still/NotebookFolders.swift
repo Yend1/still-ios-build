@@ -143,6 +143,7 @@ extension Library {
     mutating func prepareFolders() throws {
         guard (1...Library.currentVersion).contains(version), version >= 5 || sourceArchives == nil,
               version >= 11 || deletedFolderIDs == nil,
+              version >= 20 || shredder == nil,
               deletedFolderIDs == nil || folderNodes != nil else { throw FolderError.invalid }
         let pages = notebooks.flatMap(\.pages).flatMap(\.archivePages)
         if pages.contains(where: { !($0.pageLinks?.isEmpty ?? true) }) {

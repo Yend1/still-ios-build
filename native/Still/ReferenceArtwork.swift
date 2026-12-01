@@ -22,6 +22,7 @@ extension NotePage {
             return value
         }
         if let name = background { background = try mapped(name) }
+        if let name = geometry?.shredBackdrop?.file { geometry?.shredBackdrop?.file = try mapped(name) }
         if let value = pdf { pdf?.file = try mapped(value.file) }
         if let value = referenceArtwork {
             referenceArtwork?.paper.file = try mapped(value.paper.file)

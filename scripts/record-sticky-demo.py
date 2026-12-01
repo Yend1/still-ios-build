@@ -101,6 +101,12 @@ def record(device, work):
                 saved.add(orientation)
             except (RuntimeError, subprocess.CalledProcessError, ValueError) as error:
                 print(f"{orientation} capture failed: {error}", flush=True)
+                raw = work / f"sticky-{orientation}-raw.mp4"
+                if raw.is_file() and raw.stat().st_size > 4096:
+                    diagnostics = work / "sticky-demo" / "diagnostics"
+                    diagnostics.mkdir(parents=True, exist_ok=True)
+                    raw.replace(diagnostics / f"{orientation}-incomplete.mp4")
+                    (diagnostics / f"{orientation}-error.txt").write_text(str(error))
         if done.exists() and len(saved) < 2:
             raise RuntimeError(f"The simulator tests finished. Available recordings: {sorted(saved)}")
         time.sleep(0.15)

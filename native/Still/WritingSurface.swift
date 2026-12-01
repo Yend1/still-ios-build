@@ -1032,6 +1032,8 @@ struct CurlBook: UIViewControllerRepresentable {
     var addPartner: (() -> Void)? = nil
     var turnPage: ((Int) -> Void)? = nil
     var stickyPeel: ((StickyPeelEvent) -> Void)? = nil
+    var stickyInputEnabled = true
+    var stickyControlFrames: [CGRect] = []
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIViewController(context: Context) -> UIPageViewController {
@@ -1062,6 +1064,9 @@ struct CurlBook: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIPageViewController, context: Context) {
         context.coordinator.parent = self
         context.coordinator.scheduleUpdate(controller)
+    }
+    static func dismantleUIViewController(_ controller: UIPageViewController, coordinator: Coordinator) {
+        if let drag = coordinator.dragTurn { drag.view?.removeGestureRecognizer(drag) }
     }
     /// A stable child container lets the same page canvases move between a
     /// curl and a spread without recreating their drawings or undo managers.
@@ -1400,7 +1405,8 @@ struct CurlBook: UIViewControllerRepresentable {
                 guard !transitioning, !parent.session.isWriting, size.width > 0, size.height > 0 else { return }
                 stickyViewport = size
                 setTransitioning(true)
-                apply(.begin(contactHeight: drag.start.y / size.height) { [weak self, weak controller] in
+                let localStart = controller.view.convert(drag.start, from: drag.view)
+                apply(.begin(contactHeight: localStart.y / size.height) { [weak self, weak controller] in
                     guard let self else { return }
                     self.stickyViewport = nil
                     self.setTransitioning(false)
@@ -1432,12 +1438,20 @@ struct CurlBook: UIViewControllerRepresentable {
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard touch.type == .direct, !transitioning, !parent.spread, !parent.session.isWriting, !parent.session.stickyShelf.isOpen, parent.session.pageLinkPlacement == nil,
                   let view = gestureRecognizer.view else { return false }
+            if parent.stickyPeel != nil {
+                guard parent.stickyInputEnabled, let sheet = controller?.view, sheet.window != nil else { return false }
+                let point = touch.location(in: sheet)
+                guard sheet.bounds.contains(point), !parent.stickyControlFrames.contains(where: { $0.contains(point) }) else { return false }
+            }
             var hit = touch.view
             while let candidate = hit {
                 if candidate is UIControl { return false }
                 hit = candidate.superview
             }
             return parent.stickyPeel != nil || PageTurnPolicy.isAtEdge(touch.location(in: view).x, width: view.bounds.width)
+        }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            parent.stickyPeel != nil && gestureRecognizer === dragTurn
         }
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard let pan = gestureRecognizer as? UIPanGestureRecognizer, pan === fallbackPan else { return true }
@@ -1452,6 +1466,14 @@ struct CurlBook: UIViewControllerRepresentable {
             // provides the programmatic toolbar turns.
             controller.dataSource = nil
             controller.gestureRecognizers.forEach { $0.isEnabled = false }
+            // A sheet moves with the contact. Listening from the stable window
+            // keeps SwiftUI's transform, scroll containers and the editable
+            // canvas from removing the recognizer's original touch target.
+            if parent.stickyPeel != nil, let window = controller.view.window,
+               let drag = dragTurn, drag.view !== window {
+                drag.view?.removeGestureRecognizer(drag)
+                window.addGestureRecognizer(drag)
+            }
             dragTurn?.requiresInwardEdgeDrag = parent.stickyPeel == nil
             dragTurn?.tracksMovingSheet = parent.stickyPeel != nil
             dragTurn?.isEnabled = canTurn && (parent.animated || parent.stickyPeel != nil)

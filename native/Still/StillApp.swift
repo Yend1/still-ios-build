@@ -25,6 +25,8 @@ import LocalAuthentication
             Group {
                 if FocusedNotebookFixture.closedCover {
                     FocusedClosedCover(store: store)
+                } else if FocusedNotebookFixture.shredderLibrary {
+                    LibraryView(store: store)
                 } else {
                     LinkedNotebookView(store: store, bookID: run, pageID: nil, reading: false)
                 }

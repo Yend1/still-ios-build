@@ -84,6 +84,7 @@ enum SyncSnapshot {
                 return target
             }
         }
+        try canonical.shredder?.remapArchivedAssets(mapping)
         let manifest = Manifest(deviceID: deviceID, sequence: sequence, parentSnapshot: parentSnapshot,
                                 mergeParentSnapshot: mergeParentSnapshot,
                                 library: canonical, assets: records)

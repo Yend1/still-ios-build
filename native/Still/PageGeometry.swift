@@ -8,11 +8,13 @@ enum PageSizing: String, Codable { case device }
 struct PageGeometry: Codable, Equatable {
     var width: Double
     var height: Double
+    var shredBackdrop: ShredBackdrop? = nil
     static let legacy = PageGeometry(width: 768, height: 1024)
 
     var isValid: Bool {
         width.isFinite && height.isFinite && (256...4096).contains(width)
-            && (256...4096).contains(height) && width * height <= 4_194_304
+            && ((shredBackdrop == nil ? 256.0 : 1.0)...4096).contains(height) && width * height <= 4_194_304
+            && (shredBackdrop?.isValid(retainedHeight: height) ?? true)
     }
     var size: CGSize { CGSize(width: width, height: height) }
     var rect: CGRect { CGRect(origin: .zero, size: size) }

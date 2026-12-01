@@ -179,7 +179,7 @@ struct Preferences: Codable, Equatable {
 }
 
 struct Library: Codable {
-    static let currentVersion = 19
+    static let currentVersion = 20
     var version = Library.currentVersion
     var notebooks: [Notebook] = []
     var folders: [String] = ["Personal", "Projects", "Work"]
@@ -188,6 +188,7 @@ struct Library: Codable {
     var deletedFolderIDs: [UUID]? = nil
     var sourceArchives: [String]? = nil
     var closedStickySlots: ClosedStickySlots? = nil
+    var shredder: ShredderLedger? = nil
     var preferences = Preferences()
 }
 

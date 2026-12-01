@@ -8,6 +8,7 @@ extension NotebookStore {
               backup.version >= backup.library.version else { throw StoreError.invalidBackup }
         var incoming = backup.library
         try incoming.prepareFolders()
+        try incoming.validateShredder()
         for name in incoming.sourceArchives ?? [] {
             guard name.hasSuffix(".stilllibraryrecord"), let data = backup.assets[name] else { throw StoreError.invalidBackup }
             _ = try RemarkableLibraryRecord.decode(data)
@@ -21,11 +22,15 @@ extension NotebookStore {
             if let name = book.sourceArchive, name.hasSuffix(".stillremarkable"), let data = backup.assets[name] {
                 _ = try RemarkablePackage.decode(data)
             }
-            for parent in book.pages { try parent.validateQuickNotes() }
-            for page in book.pages.flatMap(\.archivePages) {
+            let pages = book.pages + (incoming.shredder?.records.filter { $0.bookID == book.id }.flatMap(\.archivedPages) ?? [])
+            for parent in pages { try parent.validateQuickNotes() }
+            for page in pages.flatMap(\.archivePages) {
                 guard !page.layers.isEmpty, page.layers.count <= 100,
                       Set(page.layers.map(\.id)).count == page.layers.count else { throw StoreError.invalidBackup }
                 if let name = page.background, backup.assets[name] == nil { throw StoreError.invalidBackup }
+                if let geometry = page.geometry, geometry.shredBackdrop != nil {
+                    guard geometry.isValid, let name = geometry.shredBackdrop?.file, backup.assets[name] != nil else { throw StoreError.invalidBackup }
+                }
                 for pdf in page.pdfReferences {
                     if validatedPDFs[pdf.file] == nil {
                         guard let data = backup.assets[pdf.file], let document = PDFDocument(data: data), !document.isLocked else { throw StoreError.invalidBackup }

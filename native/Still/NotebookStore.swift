@@ -210,6 +210,14 @@ final class NotebookStore: ObservableObject {
         try persistState(LocalLibraryState(library: value, checkpoint: syncCheckpoint))
     }
 
+    /// Commit queue state, remaining pages and retained originals together, before notifying editors.
+    func commitShredderLibrary(_ candidate: Library) throws {
+        guard loadedSafely else { throw StoreError.invalidBackup }
+        let saved = try fileWriter.saveNow(LocalLibraryState(library: candidate, checkpoint: syncCheckpoint), for: fileSession)
+        library = saved.library
+        saveStatus = "Saved on this device"
+    }
+
     private func persistState(_ state: LocalLibraryState) throws {
         _ = try fileWriter.saveNow(state, for: fileSession)
     }
@@ -428,7 +436,8 @@ final class NotebookStore: ObservableObject {
             assetsMap[name] = targetName
         }
         var ids: [UUID] = []
-        for var book in Notebook.copiesForImport(incoming.notebooks) {
+        let notebookCopies = Notebook.copiesForImport(incoming.notebooks)
+        for var book in notebookCopies {
             if let folder = book.folderID { guard let mapped = folders[folder] else { throw FolderError.invalid }; book.folderID = mapped }
             if let name = book.sourceArchive { book.sourceArchive = assetsMap[name] }
             for index in book.pages.indices {
@@ -436,6 +445,7 @@ final class NotebookStore: ObservableObject {
             }
             ids.append(book.id); candidate.notebooks.append(book)
         }
+        try candidate.importShredder(from: incoming, copies: notebookCopies, assets: assetsMap)
         if let originals = incoming.sourceArchives { candidate.sourceArchives = (candidate.sourceArchives ?? []) + originals.compactMap { assetsMap[$0] } }
         try candidate.unifyImportedFolders()
         candidate.refreshFolderLabels()
@@ -498,6 +508,7 @@ final class NotebookStore: ObservableObject {
             additions.append(book)
         }
         stagedLibrary.notebooks.append(contentsOf: additions)
+        try stagedLibrary.importShredder(from: incoming, copies: additions, assets: mapping)
         if let archives = incoming.sourceArchives {
             stagedLibrary.sourceArchives = (stagedLibrary.sourceArchives ?? []) + archives.compactMap { mapping[$0] }
         }

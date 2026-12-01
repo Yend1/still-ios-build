@@ -73,6 +73,7 @@ enum NotebookToolbarTool: Equatable {
     @State private var share: SharedFile?
     @State private var remarkableSource: RemarkableImportRequest?
     @State private var recognizing = false
+    @State private var showShredder = false
     @State private var recognitionTask: Task<Void, Never>?
     @State private var recognitionID: UUID?
     @State private var conversion: HandwritingDraft?
@@ -130,11 +131,19 @@ enum NotebookToolbarTool: Equatable {
             let buttonY = 34 + min(1, max(0, toolButtonY)) * travelY
             let paletteWidth = min(440, max(1, geo.size.width - 24))
             let paletteHeight = CGFloat(toolRowHeight + 60)
+            let paletteX = max(12, min(buttonX - 22, geo.size.width - paletteWidth - 12))
+            let paletteY = buttonY < geo.size.height / 2
+                ? min(buttonY + 30, max(12, geo.size.height - paletteHeight - 12))
+                : max(12, buttonY - paletteHeight - 30)
+            let toggleFrame = CGRect(x: buttonX - 24, y: buttonY - 24, width: 48, height: 48)
+            let paletteFrame = CGRect(x: paletteX, y: paletteY, width: paletteWidth, height: paletteHeight)
             ZStack(alignment: .topLeading) {
                 CurlBook(store: store, session: session, bookID: bookID, index: $index, animated: store.library.preferences.pageCurl && !reduceMotion,
                          spread: stickySlot == nil && spreadNavigation.isSpread,
                          spreadAnchor: book?.pages.firstIndex(where: { $0.id == spreadNavigation.anchor }) ?? index,
-                         divisions: divisionFrames(geo), addPartner: addSpreadPartner, turnPage: turn, stickyPeel: stickyPeel)
+                         divisions: divisionFrames(geo), addPartner: addSpreadPartner, turnPage: turn, stickyPeel: stickyPeel,
+                         stickyInputEnabled: automaticCaptureAllowed && !navigationBusy && toolPalette == nil,
+                         stickyControlFrames: toolsHidden ? [toggleFrame] : [toggleFrame, paletteFrame])
                     .ignoresSafeArea(.container)
                     .allowsHitTesting(!recognizing)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -145,10 +154,7 @@ enum NotebookToolbarTool: Equatable {
                 }
                 if !toolsHidden {
                     editorToolbar(width: paletteWidth)
-                    .offset(x: max(12, min(buttonX - 22, geo.size.width - paletteWidth - 12)),
-                            y: buttonY < geo.size.height / 2
-                                ? min(buttonY + 30, max(12, geo.size.height - paletteHeight - 12))
-                                : max(12, buttonY - paletteHeight - 30))
+                    .offset(x: paletteX, y: paletteY)
                     .disabled(session.isWriting || session.isTurning || recognizing)
                 }
                 Button { toolPalette = nil; toolsHidden.toggle() } label: {
@@ -335,6 +341,10 @@ enum NotebookToolbarTool: Equatable {
         .fullScreenCover(item: $openedDestination) { target in
             LinkedNotebookView(store: store, bookID: target.id, pageID: target.pageID)
         }
+        .fullScreenCover(isPresented: $showShredder, onDismiss: {
+            guard let current = book, current.deletedAt == nil, !current.pages.isEmpty else { dismiss(); return }
+            if index >= current.pages.count { index = current.pages.count - 1 }
+        }) { ShredderScreen(store: store) }
         .fullScreenCover(item: $captureDestination, onDismiss: { store.saveNow() }) { _ in
             ClosedStickyStack(store: store) { status, degrees in
                 captureFlow.receive(status)
@@ -538,6 +548,7 @@ enum NotebookToolbarTool: Equatable {
                         Image(uiImage: PageRenderer.image(page: p, assets: store.assets)).resizable().frame(width: 54, height: 72).border(.gray.opacity(0.2))
                         Button { index = position; panel = nil } label: { HStack { Text("Page \(position + 1)"); if p.bookmarked { Image(systemName: "bookmark.fill") }; Spacer(); if position == index { Image(systemName: "checkmark") } } }.buttonStyle(.plain)
                     }
+                    .contextMenu { ShredMarkButton(store: store, bookID: bookID, pageID: p.id) }
                     .swipeActions(edge: .leading) { Button("Duplicate") { duplicatePage(position) }.tint(Palette.accent) }
                     .swipeActions { Button("Delete", role: .destructive) { deletePage(position) }.disabled((book?.pages.count ?? 1) <= 1) }
                 }
@@ -706,6 +717,13 @@ enum NotebookToolbarTool: Equatable {
     private var notebookOptions: some View {
         Menu {
             Section("Page") {
+                Menu("Shredder", systemImage: "scissors") {
+                    if let page { ShredMarkButton(store: store, bookID: bookID, pageID: page.id) }
+                    ShredMarkButton(store: store, bookID: bookID)
+                    Button("Open shredder", systemImage: "scissors") { showShredder = true }
+                        .accessibilityIdentifier("editor-open-shredder")
+                }
+                .accessibilityIdentifier("editor-shredder-menu")
                 if book?.kind != .quickNote {
                     Button("Page links", systemImage: "link") { panel = .pageLinks }
                         .accessibilityIdentifier("editor-page-links").disabled(session.readOnly)
@@ -800,7 +818,7 @@ enum NotebookToolbarTool: Equatable {
         pendingSpread = nil
     }
     private var navigationBusy: Bool {
-        session.isWriting || session.isTurning || recognizing || panel != nil || share != nil
+        session.isWriting || session.isTurning || recognizing || showShredder || panel != nil || share != nil
             || remarkableSource != nil || importingImage || openedDestination != nil
             || placedNoteTarget != nil || captureDestination != nil || session.stickyShelf.isOpen || session.pageLinkPlacement != nil
     }

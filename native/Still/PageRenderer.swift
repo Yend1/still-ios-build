@@ -122,7 +122,7 @@ enum PageRenderer {
                 if !NotebookPDF.draw(pdf, assets: assets, in: c, rect: rect) {
                     ("Original document unavailable" as NSString).draw(at: CGPoint(x: 64, y: 90), withAttributes: [.font: UIFont.systemFont(ofSize: 20), .foregroundColor: UIColor.darkGray])
                 }
-            } else if !handwritingOnly, let name = page.background, let image = UIImage(contentsOfFile: assets.appendingPathComponent(name).path) {
+            } else if !handwritingOnly, let name = page.background, let image = page.visibleBackground(named: name, assets: assets) {
                 let scale = min(size.width / image.size.width, size.height / image.size.height)
                 let imageSize = CGSize(width: image.size.width * scale, height: image.size.height * scale)
                 image.draw(in: CGRect(x: (size.width-imageSize.width)/2, y: (size.height-imageSize.height)/2, width: imageSize.width, height: imageSize.height))
@@ -388,7 +388,11 @@ enum PageRenderer {
                 context.addDestination(withName: "page-\(index)", at: CGPoint(x: 0, y: bounds.height))
                 context.cgContext.saveGState()
                 context.cgContext.scaleBy(x: sx, y: sy)
-                draw(page: page, assets: assets, in: context.cgContext, warm: warm)
+                if page.geometry?.shredBackdrop != nil {
+                    image(page: page, assets: assets, warm: warm).draw(in: page.canvas.rect)
+                } else {
+                    draw(page: page, assets: assets, in: context.cgContext, warm: warm)
+                }
                 context.cgContext.restoreGState()
                 for link in page.links ?? [] {
                     guard link.x.isFinite, link.y.isFinite, link.width.isFinite, link.height.isFinite,

@@ -29,6 +29,12 @@ enum SVGExport {
         try page.validateQuickNotes()
         for pdf in page.pdfReferences where NotebookPDF.page(pdf, assets: assets) == nil { throw Failure.missingSource }
         if let background = page.background, UIImage(contentsOfFile: assets.appendingPathComponent(background).path) == nil { throw Failure.missingSource }
+        if page.geometry?.shredBackdrop != nil {
+            // Never hand an external SVG viewer the path or masks of the severed part.
+            guard let pixels = PageRenderer.image(page: page, assets: assets, warm: warm, drawBackground: includePaper).pngData() else { throw Failure.background }
+            let w = number(page.canvas.size.width), h = number(page.canvas.size.height)
+            return "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"\(w)\" height=\"\(h)\"><image width=\"\(w)\" height=\"\(h)\" xlink:href=\"data:image/png;base64,\(pixels.base64EncodedString())\"/></svg>"
+        }
         var underlay = page; underlay.text = ""; underlay.layers = []; underlay.quickNotes = nil
         guard let background = PageRenderer.image(page: underlay, assets: assets, warm: warm, ink: false, drawBackground: includePaper).pngData() else { throw Failure.background }
         let width = number(page.canvas.size.width), height = number(page.canvas.size.height)
