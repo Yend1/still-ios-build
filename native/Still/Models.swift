@@ -172,6 +172,8 @@ struct Preferences: Codable, Equatable {
     var warmPaper = true
     // Optional so libraries and backups written before tool-size memory decode.
     var toolWidths: [String: Double]? = nil
+    var lastNotebookPen: NotebookPenSelection? = nil
+    var coverWidthPreset: ToolSizePreset? = nil
     var toolDensities: [String: Double]? = nil
     var toolWidthPresets: [String: ToolWidthPresets]? = nil
 }

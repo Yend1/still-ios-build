@@ -27,7 +27,7 @@ enum NotebookToolbarTool: Equatable {
 @MainActor struct EditorView: View {
     @ObservedObject var store: NotebookStore
     let bookID: UUID
-    let pushSticky: (() -> Void)?
+    let stickyPeel: ((StickyPeelEvent) -> Void)?
     let stickySlot: ClosedStickySlot?
     let startInReadingMode: Bool
     let initialPageID: UUID?
@@ -44,9 +44,11 @@ enum NotebookToolbarTool: Equatable {
     @State private var toolsHidden = true
     @State private var toolPalette: NotebookToolbarTool?
     @AppStorage("still.lastWritingPen") private var lastWritingPen = InkTool.pen.rawValue
+    @State private var coverPen: InkTool?
     private var rememberedPen: InkTool {
-        guard let pen = InkTool(rawValue: lastWritingPen), NotebookToolbarTool.active(for: pen, readOnly: false) == .pens else { return .pen }
-        return pen
+        if stickySlot != nil, let coverPen { return coverPen }
+        if let pen = store.library.preferences.lastNotebookPen?.pen { return pen }
+        return InkTool(rawValue: lastWritingPen).flatMap { $0.isWritingPen ? $0 : nil } ?? .pen
     }
     private var activeToolbarTool: NotebookToolbarTool? {
         NotebookToolbarTool.active(for: session.tool, readOnly: session.readOnly)
@@ -94,14 +96,14 @@ enum NotebookToolbarTool: Equatable {
 
     init(store: NotebookStore, bookID: UUID, initialPageID: UUID? = nil, startInReadingMode: Bool = false,
          navigationSequence: Int = 0, followLink: ((PageLinkRequest, Bool) -> Void)? = nil,
-         returnFromLink: (() -> Void)? = nil, stickySlot: ClosedStickySlot? = nil, pushSticky: (() -> Void)? = nil) {
+         returnFromLink: (() -> Void)? = nil, stickySlot: ClosedStickySlot? = nil, stickyPeel: ((StickyPeelEvent) -> Void)? = nil) {
         self.store = store; self.bookID = bookID; self.startInReadingMode = startInReadingMode
         self.initialPageID = initialPageID
         self.navigationSequence = navigationSequence
         self.followLink = followLink
         self.returnFromLink = returnFromLink
         self.stickySlot = stickySlot
-        self.pushSticky = pushSticky
+        self.stickyPeel = stickyPeel
         let book = store.notebook(bookID)
         let target = initialPageID.flatMap { id in book?.pages.firstIndex(where: { $0.id == id }) } ?? book?.lastPage ?? 0
         _index = State(initialValue: min(max(0, target), max(0, (book?.pages.count ?? 1) - 1)))
@@ -130,10 +132,9 @@ enum NotebookToolbarTool: Equatable {
             let paletteHeight = CGFloat(toolRowHeight + 60)
             ZStack(alignment: .topLeading) {
                 CurlBook(store: store, session: session, bookID: bookID, index: $index, animated: store.library.preferences.pageCurl && !reduceMotion,
-                         spread: spreadNavigation.isSpread,
+                         spread: stickySlot == nil && spreadNavigation.isSpread,
                          spreadAnchor: book?.pages.firstIndex(where: { $0.id == spreadNavigation.anchor }) ?? index,
-                         divisions: divisionFrames(geo), addPartner: addSpreadPartner, turnPage: turn, pushSticky: pushSticky,
-                         nextStickyColor: stickySlot.map { store.nextClosedStickyColor(in: $0) })
+                         divisions: divisionFrames(geo), addPartner: addSpreadPartner, turnPage: turn, stickyPeel: stickyPeel)
                     .ignoresSafeArea(.container)
                     .allowsHitTesting(!recognizing)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -252,12 +253,15 @@ enum NotebookToolbarTool: Equatable {
             if !shelf.isOpen { applyCaptureTransition(); applyPendingSpread() }
         }
         .onChange(of: session.tool) { _, pen in
-            if !pen.isShape && pen != .eraser && pen != .lasso { lastWritingPen = pen.rawValue }
+            if pen.isWritingPen {
+                if stickySlot != nil { coverPen = pen }
+                else { lastWritingPen = pen.rawValue }
+            }
         }
         .onAppear {
-            session.connectToolSettings(store)
+            session.connectToolSettings(store, cover: stickySlot != nil)
             if !initialized {
-                session.tool = rememberedPen
+                session.restoreNotebookPen(fallback: rememberedPen)
                 session.readOnly = startInReadingMode
                 store.recordNotebookOpened(bookID)
                 initialized = true
@@ -646,6 +650,13 @@ enum NotebookToolbarTool: Equatable {
                     .accessibilityAddTraits(activeToolbarTool == .pens ? .isSelected : [])
                     .accessibilityHint(activeToolbarTool == .pens ? "Choose a pen, width or color" : "Use your last pen")
                     .accessibilityAction(named: "Choose pen") { resumePen(); toolPalette = .pens }
+                    if stickySlot != nil {
+                        CoverPenWidthControl(preset: session.coverWidthPreset) { preset in
+                            toolPalette = nil
+                            resumePen()
+                            session.chooseCoverWidth(preset)
+                        }
+                    }
                     eraserButton
                     toolbarAction("lasso", "Select", accessibility: "Select, move, cut and copy", active: session.tool == .lasso && !session.readOnly) {
                         toolPalette = nil; session.areaErasing = false; session.tool = .lasso; session.readOnly = false
@@ -708,8 +719,10 @@ enum NotebookToolbarTool: Equatable {
             }
             Section("Notebook") {
                 Button("Page overview", systemImage: "square.grid.2x2") { panel = .pages }
-                Button(spreadNavigation.isSpread ? "Show one page" : "Show two pages", systemImage: "book.pages") {
-                    requestSpread(!spreadNavigation.isSpread)
+                if stickySlot == nil {
+                    Button(spreadNavigation.isSpread ? "Show one page" : "Show two pages", systemImage: "book.pages") {
+                        requestSpread(!spreadNavigation.isSpread)
+                    }
                 }
                 Button(session.readOnly ? "Return to writing" : "Read and turn pages", systemImage: session.readOnly ? "pencil" : "book") { session.readOnly.toggle() }
                 Button("Notebook details", systemImage: "book.closed") { title = book?.title ?? ""; tags = book?.tags.joined(separator: ", ") ?? ""; panel = .details }

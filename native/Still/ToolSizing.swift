@@ -1,7 +1,7 @@
 import SwiftUI
 import PencilKit
 
-enum ToolSizePreset: String, CaseIterable, Identifiable {
+enum ToolSizePreset: String, Codable, CaseIterable, Identifiable {
     case thin, medium, thick
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
@@ -87,9 +87,8 @@ struct ToolWidthControl: View {
             }
             HStack(spacing: 8) {
                 ForEach(ToolSizePreset.allCases) { preset in
-                    let value = session.widthSetting(for: preset)
                     let selected = session.selectedWidthPreset == preset
-                    Button(preset.title) { session.width = value }
+                    Button(preset.title) { session.selectWidthPreset(preset) }
                         .frame(maxWidth: .infinity).buttonStyle(.bordered)
                         .tint(selected ? Palette.accent : Palette.muted)
                         .accessibilityIdentifier("stroke-size-\(preset.rawValue)")
@@ -157,7 +156,7 @@ struct PenPalette: View {
                 ForEach(ToolSizePreset.allCases) { preset in
                     choice(active: session.selectedWidthPreset == preset) {
                         activatePen()
-                        session.width = session.widthSetting(for: preset)
+                        session.selectWidthPreset(preset)
                     } label: {
                         VStack(spacing: 5) {
                             Capsule().frame(width: 23, height: preset == .thin ? 2 : preset == .medium ? 4 : 6)

@@ -72,14 +72,33 @@ jobs:
             test_args+=(-only-testing:StillFocusedUITests/ReaderLandscapeJourneyTests)
           elif [[ "${{ inputs.task }}" == ink-update ]]; then
             test_args+=(-only-testing:StillFocusedTests/HeldInkShapeTests -only-testing:StillFocusedTests/PencilShapeHoldTests
-                       -only-testing:StillFocusedTests/RecentClosedNotesTests -only-testing:StillFocusedUITests/ClosedStickyShelfJourneyTests)
+                       -only-testing:StillFocusedTests/RecentClosedNotesTests -only-testing:StillFocusedTests/CoverPenSettingsTests
+                       -only-testing:StillFocusedUITests/ClosedStickyShelfJourneyTests -only-testing:StillFocusedUITests/ClosedCoverPenJourneyTests)
+            if ! command -v ffmpeg >/dev/null; then
+              HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
+            fi
+            python3 ../scripts/record-sticky-demo.py "$device" &
+            recorder=$!
           else
             test_args+=(-skip-testing:StillFocusedUITests/ReaderLandscapeJourneyTests)
           fi
+          failed=0
           xcodebuild "${test_args[@]}" -project Still.xcodeproj -scheme StillFocused -configuration Debug \
             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
             -collect-test-diagnostics never -resultBundlePath "$RUNNER_TEMP/StillFocused.xcresult" \
-            ENABLE_TESTABILITY=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual test
+            ENABLE_TESTABILITY=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual test || failed=$?
+          if [[ -n "${recorder:-}" ]]; then
+            touch "$RUNNER_TEMP/sticky-tests-finished"
+            wait "$recorder" || failed=1
+          fi
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.task == 'ink-update' && matrix.suite == 'notebook'
+        with:
+          name: Closed-sticky-motion
+          path: ${{ runner.temp }}/sticky-demo/*.mp4
+          if-no-files-found: error
+          retention-days: 3
       - name: Record the simulator results
         if: always()
         run: |

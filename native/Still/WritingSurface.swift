@@ -22,11 +22,14 @@ import UIKit.UIGestureRecognizerSubclass
             else if oldValue != .highlighter && tool == .highlighter { inkColor = color; color = highlightColor }
             applyRememberedWidth()
             applyRememberedDensity()
+            rememberNotebookInk()
         }
     }
     private var inkColor = "#292B27"
     private var highlightColor = "#BEEAFE"
-    @Published var color = "#292B27"
+    @Published var color = "#292B27" {
+        didSet { if color != oldValue { rememberNotebookInk() } }
+    }
     @Published var areaErasing = false
     @Published private var currentWidth: Double = InkTool.pen.widthSetting(for: .medium)
     private var rememberedWidths: [String: Double] = [:]
@@ -34,14 +37,21 @@ import UIKit.UIGestureRecognizerSubclass
     @Published private var currentDensity: Double = 1
     private var rememberedDensities: [String: Double] = [:]
     private weak var toolSettingsStore: NotebookStore?
+    private var isCover = false
+    private var tracksNotebookPen = false
+    @Published private(set) var coverWidthPreset: ToolSizePreset = .thick
     var width: Double {
         get { currentWidth }
         set {
             guard newValue.isFinite, tool != .lasso, !isWriting else { return }
             let value = InkTool.validWidthSetting(newValue)
+            if isCover && tool.isWritingPen {
+                chooseCoverWidth(tool.widthPresets(from: calibratedWidths).nearest(to: value, tool: tool))
+                return
+            }
             guard currentWidth != value else { return }
             currentWidth = value; rememberedWidths[tool.rawValue] = value
-            toolSettingsStore?.rememberToolWidth(tool, value: value)
+            if !isCover { toolSettingsStore?.rememberToolWidth(tool, value: value) }
         }
     }
     var nominalWidth: Double {
@@ -61,22 +71,55 @@ import UIKit.UIGestureRecognizerSubclass
     }
     var densityDescription: String { density.formatted(.percent.precision(.fractionLength(0))) }
     var inkingColor: UIColor { UIColor(hex: color).withAlphaComponent(tool.supportsInkDensity ? CGFloat(density) : 1) }
-    func connectToolSettings(_ store: NotebookStore) {
+    func connectToolSettings(_ store: NotebookStore, cover: Bool = false) {
+        isCover = cover
+        if cover { coverWidthPreset = store.library.preferences.coverWidthPreset ?? .thick }
         toolSettingsStore = store; refreshWidthPresets(store.library.preferences.toolWidthPresets)
         refreshToolSettings(store.library.preferences.toolWidths)
         refreshDensitySettings(store.library.preferences.toolDensities)
     }
-    func refreshWidthPresets(_ values: [String: ToolWidthPresets]?) { calibratedWidths = values ?? [:] }
+    func restoreNotebookPen(fallback: InkTool) {
+        tracksNotebookPen = false
+        let saved = toolSettingsStore?.library.preferences.lastNotebookPen
+        tool = saved?.pen ?? (fallback.isWritingPen ? fallback : .pen)
+        if saved?.pen == tool, let color = saved?.usableColor { self.color = color }
+        tracksNotebookPen = !isCover
+    }
+
+    private func rememberNotebookInk() {
+        if tracksNotebookPen { toolSettingsStore?.rememberNotebookPen(tool, color: color) }
+    }
+
+    func chooseCoverWidth(_ preset: ToolSizePreset) {
+        guard isCover, !isWriting, !isTurning else { return }
+        if coverWidthPreset != preset { coverWidthPreset = preset }
+        toolSettingsStore?.rememberCoverWidth(preset)
+        applyRememberedWidth()
+    }
+
+    func refreshWidthPresets(_ values: [String: ToolWidthPresets]?) {
+        calibratedWidths = values ?? [:]
+        if isCover && !isWriting { applyRememberedWidth() }
+    }
     func widthSetting(for preset: ToolSizePreset) -> Double {
         tool.widthPresets(from: calibratedWidths)[preset]
     }
-    var selectedWidthPreset: ToolSizePreset { tool.widthPresets(from: calibratedWidths).nearest(to: width,tool: tool) }
+    func selectWidthPreset(_ preset: ToolSizePreset) {
+        if isCover && tool.isWritingPen { chooseCoverWidth(preset) }
+        else { width = widthSetting(for: preset) }
+    }
+    var selectedWidthPreset: ToolSizePreset {
+        if isCover && tool.isWritingPen { return coverWidthPreset }
+        return tool.widthPresets(from: calibratedWidths).nearest(to: width,tool: tool)
+    }
     func refreshToolSettings(_ values: [String: Double]?) {
         rememberedWidths = values ?? [:]
         if !isWriting { applyRememberedWidth() }
     }
     private func applyRememberedWidth() {
-        let value = InkTool.validWidthSetting(rememberedWidths[tool.rawValue] ?? tool.initialWidthSetting(from: calibratedWidths))
+        let setting = isCover && tool.isWritingPen ? widthSetting(for: coverWidthPreset) :
+            rememberedWidths[tool.rawValue] ?? tool.initialWidthSetting(from: calibratedWidths)
+        let value = InkTool.validWidthSetting(setting)
         if currentWidth != value { currentWidth = value }
     }
     func refreshDensitySettings(_ values: [String: Double]?) {
@@ -988,8 +1031,7 @@ struct CurlBook: UIViewControllerRepresentable {
     var divisions: [CGRect] = []
     var addPartner: (() -> Void)? = nil
     var turnPage: ((Int) -> Void)? = nil
-    var pushSticky: (() -> Void)? = nil
-    var nextStickyColor: String? = nil
+    var stickyPeel: ((StickyPeelEvent) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIViewController(context: Context) -> UIPageViewController {
@@ -1217,6 +1259,7 @@ struct CurlBook: UIViewControllerRepresentable {
         private var targetPage: UUID?
         private var sourcePage: UUID?
         private var appending = false
+        private var stickyViewport: CGSize?
         weak var fallbackPan: UIPanGestureRecognizer?
         private var hosts: [UUID: PageHost] = [:]
         private(set) var spreadController: SpreadContainer?
@@ -1293,31 +1336,32 @@ struct CurlBook: UIViewControllerRepresentable {
 
         @objc func dragPage(_ drag: FingerPageTurn) {
             guard let controller, let book = parent.store.notebook(parent.bookID) else { return }
+            if let peel = parent.stickyPeel {
+                dragSticky(drag, on: controller, apply: peel)
+                return
+            }
             let width = max(1, controller.view.bounds.width)
             switch drag.state {
             case .began:
                 guard !transitioning, let host = controller.viewControllers?.first as? PageHost,
                       let index = book.pages.firstIndex(where: { $0.id == host.pageID }) else { return }
                 let forward = drag.travel < 0
-                let sticky = parent.pushSticky != nil
-                guard sticky || (forward ? drag.start.x > width / 2 : drag.start.x < width / 2) else { return }
+                guard forward ? drag.start.x > width / 2 : drag.start.x < width / 2 else { return }
                 let nextIndex = index + (forward ? 1 : -1)
                 let exists = book.pages.indices.contains(nextIndex)
-                guard sticky || exists || (forward && !parent.session.readOnly) else { return }
+                guard exists || (forward && !parent.session.readOnly) else { return }
                 let viewport = controller.view.bounds.size
                 guard viewport.width > 0, viewport.height > 0 else { return }
                 let preview = UIImageView()
-                preview.backgroundColor = UIColor(hex: parent.nextStickyColor ?? "#F9F6EE")
-                if !sticky {
-                    let sheet = exists ? book.pages[nextIndex] : NotePage.devicePaper(book.pages[index].paper)
-                    preview.image = turnPreview(page: sheet, isNew: !exists, viewport: viewport,
-                                                displayScale: controller.view.traitCollection.displayScale)
-                }
+                preview.backgroundColor = UIColor(hex: "#F9F6EE")
+                let sheet = exists ? book.pages[nextIndex] : NotePage.devicePaper(book.pages[index].paper)
+                preview.image = turnPreview(page: sheet, isNew: !exists, viewport: viewport,
+                                            displayScale: controller.view.traitCollection.displayScale)
                 let color = host.view.backgroundColor ?? UIColor(hex: "#F9F6EE")
                 guard let folding = PaperFoldView(surface: controller.view, sign: forward ? -1 : 1, color: color, contact: drag.start, next: preview) else { return }
                 sourcePage = host.pageID
                 targetPage = exists ? book.pages[nextIndex].id : nil
-                appending = !sticky && !exists
+                appending = !exists
                 fold = folding
                 controller.view.addSubview(folding)
                 setTransitioning(true)
@@ -1332,18 +1376,15 @@ struct CurlBook: UIViewControllerRepresentable {
                     guard let self else { return }
                     self.setTransitioning(false)
                     if commit, let source = self.sourcePage, self.parent.session.activePageID == source {
-                        if let push = self.parent.pushSticky { push() }
-                        else {
-                            var target = self.targetPage
-                            if self.appending, self.parent.store.notebook(self.parent.bookID)?.pages.last?.id == source {
-                                target = self.parent.store.insertDevicePage(bookID: self.parent.bookID, after: source)
-                            }
-                            if let target, let position = self.parent.store.notebook(self.parent.bookID)?.pages.firstIndex(where: { $0.id == target }),
-                               let host = self.page(at: position) {
-                                self.parent.index = position; self.shownIndex = position
-                                controller.setViewControllers([host], direction: fold.sign < 0 ? .forward : .reverse, animated: false)
-                                self.activate(host)
-                            }
+                        var target = self.targetPage
+                        if self.appending, self.parent.store.notebook(self.parent.bookID)?.pages.last?.id == source {
+                            target = self.parent.store.insertDevicePage(bookID: self.parent.bookID, after: source)
+                        }
+                        if let target, let position = self.parent.store.notebook(self.parent.bookID)?.pages.firstIndex(where: { $0.id == target }),
+                           let host = self.page(at: position) {
+                            self.parent.index = position; self.shownIndex = position
+                            controller.setViewControllers([host], direction: fold.sign < 0 ? .forward : .reverse, animated: false)
+                            self.activate(host)
                         }
                     }
                     fold.removeFromSuperview(); self.fold = nil
@@ -1351,6 +1392,32 @@ struct CurlBook: UIViewControllerRepresentable {
                 }
             default: break
             }
+        }
+        private func dragSticky(_ drag: FingerPageTurn, on controller: UIPageViewController,
+                                apply: (StickyPeelEvent) -> Void) {
+            let size = controller.view.bounds.size
+            if drag.state == .began {
+                guard !transitioning, !parent.session.isWriting, size.width > 0, size.height > 0 else { return }
+                stickyViewport = size
+                setTransitioning(true)
+                apply(.begin(contactHeight: drag.start.y / size.height) { [weak self, weak controller] in
+                    guard let self else { return }
+                    self.stickyViewport = nil
+                    self.setTransitioning(false)
+                    if let controller { self.scheduleUpdate(controller) }
+                })
+            }
+            guard let initialSize = stickyViewport else { return }
+            let resized = abs(size.width - initialSize.width) > 1 || abs(size.height - initialSize.height) > 1
+            let progress = drag.travel / initialSize.width
+            if !resized && (drag.state == .began || drag.state == .changed) {
+                apply(.follow(progress: progress))
+                return
+            }
+            stickyViewport = nil
+            let commit = StickyPeelPolicy.shouldFile(progress: progress, velocity: drag.velocity / initialSize.width,
+                                                     cancelled: resized || drag.state != .ended)
+            apply(.release(progress: progress, commit: commit))
         }
         @objc func finishPagePan(_ recognizer: UIPanGestureRecognizer) {
             guard recognizer.state == .ended, let view = recognizer.view else { return }
@@ -1370,7 +1437,7 @@ struct CurlBook: UIViewControllerRepresentable {
                 if candidate is UIControl { return false }
                 hit = candidate.superview
             }
-            return parent.pushSticky != nil || PageTurnPolicy.isAtEdge(touch.location(in: view).x, width: view.bounds.width)
+            return parent.stickyPeel != nil || PageTurnPolicy.isAtEdge(touch.location(in: view).x, width: view.bounds.width)
         }
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard let pan = gestureRecognizer as? UIPanGestureRecognizer, pan === fallbackPan else { return true }
@@ -1385,9 +1452,10 @@ struct CurlBook: UIViewControllerRepresentable {
             // provides the programmatic toolbar turns.
             controller.dataSource = nil
             controller.gestureRecognizers.forEach { $0.isEnabled = false }
-            dragTurn?.requiresInwardEdgeDrag = parent.pushSticky == nil
-            dragTurn?.isEnabled = canTurn && (parent.animated || parent.pushSticky != nil)
-            fallbackPan?.isEnabled = canTurn && !parent.animated && parent.pushSticky == nil
+            dragTurn?.requiresInwardEdgeDrag = parent.stickyPeel == nil
+            dragTurn?.tracksMovingSheet = parent.stickyPeel != nil
+            dragTurn?.isEnabled = canTurn && (parent.animated || parent.stickyPeel != nil)
+            fallbackPan?.isEnabled = canTurn && !parent.animated && parent.stickyPeel == nil
         }
         @discardableResult func updateSpread(_ controller: UIPageViewController) -> Bool {
             guard !parent.session.isWriting, !transitioning else { return spreadController != nil }
@@ -1437,7 +1505,7 @@ struct CurlBook: UIViewControllerRepresentable {
             let page = book.pages[index]
             if let existing = hosts[page.id] { return existing }
             let host = PageHost(pageID: page.id, rootView: NotebookPageView(store: parent.store, session: parent.session, bookID: parent.bookID, pageID: page.id, hostID: UUID()))
-            host.allowsLandscapeWidthFit = parent.pushSticky == nil
+            host.allowsLandscapeWidthFit = parent.stickyPeel == nil
             // A horizontal edge swipe belongs to the page turn. A vertical swipe
             // can scroll as soon as the turn recognizer declines it.
             if let dragTurn { host.scroll.panGestureRecognizer.require(toFail: dragTurn) }

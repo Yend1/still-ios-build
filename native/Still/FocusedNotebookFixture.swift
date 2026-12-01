@@ -81,10 +81,12 @@ enum FocusedNotebookFixture {
 
 struct FocusedClosedCover: View {
     @ObservedObject var store: NotebookStore
+    @State private var testRotated = false
 
     var body: some View {
         if let format = ProcessInfo.processInfo.environment["STILL_FOCUSED_COVER_FORMAT"] {
-            let ratio: CGFloat = format == "landscape" ? 1280.0 / 900.0 : 900.0 / 1280.0
+            let landscape = (format == "landscape") != testRotated
+            let ratio: CGFloat = landscape ? 1280.0 / 900.0 : 900.0 / 1280.0
             GeometryReader { screen in
                 let width = min(screen.size.width, screen.size.height * ratio)
                 GeometryReader { paper in
@@ -100,6 +102,15 @@ struct FocusedClosedCover: View {
                     .frame(width: width, height: width / ratio)
                     .clipped()
                     .position(x: screen.size.width / 2, y: screen.size.height / 2)
+                    .overlay(alignment: .topTrailing) {
+                        // Flip the test viewport without replacing the editor on simulator models locked to portrait.
+                        Button { testRotated.toggle() } label: {
+                            Color.clear.frame(width: 36, height: 32).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Rotate simulator cover")
+                        .accessibilityIdentifier("focused-rotate-cover")
+                    }
             }
             .ignoresSafeArea()
         } else {

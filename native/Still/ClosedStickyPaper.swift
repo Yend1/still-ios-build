@@ -44,16 +44,16 @@ struct ClosedStickyPaper<Content: View>: View {
             }
             .overlay(alignment: .top) {
                 let tapeWidth = min(size.width * (miniature ? 0.36 : 0.37), miniature ? 52 : 144)
-                let tapeHeight = max(5, tapeWidth * 0.18)
-                StickyTapeEdge().fill(Color(red: 0.96, green: 0.91, blue: 0.77).opacity(0.70))
-                    .overlay {
-                        Image("StickyPaperGrain").resizable(resizingMode: .tile)
-                            .opacity(0.22).blendMode(.multiply).clipShape(StickyTapeEdge())
-                    }
-                    .overlay { StickyTapeEdge().stroke(Color.white.opacity(0.45), lineWidth: 0.55) }
+                let tapeHeight = tapeWidth * 354 / 2140
+                Image("StickyTape")
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
                     .frame(width: tapeWidth, height: tapeHeight)
-                    .rotationEffect(.degrees(miniature ? -1.4 : -0.8))
-                    .offset(y: -tapeHeight * 0.53)
+                    .opacity(0.74)
+                    .shadow(color: .black.opacity(0.10), radius: 0.45, x: 0.1, y: 0.65)
+                    .rotationEffect(.degrees(miniature ? -2.4 : -1.8))
+                    .offset(x: -tapeWidth * 0.035, y: -tapeHeight * 0.48)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -84,24 +84,6 @@ private struct StickyCornerCurl: Shape {
             p.move(to: CGPoint(x: 0, y: h))
             p.addQuadCurve(to: CGPoint(x: w, y: 0), control: CGPoint(x: w * 0.72, y: h * 0.62))
             p.addQuadCurve(to: CGPoint(x: 0, y: h), control: CGPoint(x: w * 0.88, y: h * 0.90))
-            p.closeSubpath()
-        }
-    }
-}
-
-private struct StickyTapeEdge: Shape {
-    func path(in rect: CGRect) -> Path {
-        let w = rect.width, h = rect.height, fray = min(1.5, h * 0.10)
-        return Path { p in
-            p.move(to: CGPoint(x: 0, y: 0))
-            p.addLine(to: CGPoint(x: w, y: 0))
-            for i in 1...9 {
-                p.addLine(to: CGPoint(x: i.isMultiple(of: 2) ? w : w - fray, y: h * CGFloat(i) / 9))
-            }
-            p.addLine(to: CGPoint(x: 0, y: h))
-            for i in 1...9 {
-                p.addLine(to: CGPoint(x: i.isMultiple(of: 2) ? 0 : fray, y: h * CGFloat(9 - i) / 9))
-            }
             p.closeSubpath()
         }
     }

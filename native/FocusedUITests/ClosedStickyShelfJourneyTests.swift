@@ -38,11 +38,47 @@ import XCTest
         let fullPortrait = XCUIScreen.main.screenshot()
         let portraitRatio = fullPortrait.image.size.width / fullPortrait.image.size.height
         capture(fullPortrait, named: "Closed sticky notes", frame: app.frame)
+        var cover = app.frame
         if abs(portraitRatio - 900.0 / 1280.0) > 0.008 {
-            let viewport = try launchCoverFormat("portrait", in: app)
-            captureCover(format: "portrait", viewport: viewport, screen: app.frame)
-            assertPortrait(app, in: viewport)
+            cover = try launchCoverFormat("portrait", in: app)
+            captureCover(format: "portrait", viewport: cover, screen: app.frame)
+            assertPortrait(app, in: cover)
         }
+        let center = card.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.52))
+        center.press(forDuration: 0.1, thenDragTo: center.withOffset(CGVector(dx: -12, dy: 0)),
+                     withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertEqual(card.value as? String, "Groceries")
+        XCTAssertFalse(archived.exists)
+        try recordNoteSwitch(app: app, card: card, archived: archived, cover: cover)
+    }
+
+    private func recordNoteSwitch(app: XCUIApplication, card: XCUIElement, archived: XCUIElement, cover: CGRect) throws {
+        // The host records only this transaction. Each test runner has a private Simulator data container.
+        let documents = try XCTUnwrap(FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first)
+        try FileManager.default.createDirectory(at: documents, withIntermediateDirectories: true)
+        let orientation = cover.width > cover.height ? "landscape" : "portrait"
+        let cue = documents.appendingPathComponent("still-sticky-demo-\(orientation)-\(UUID().uuidString)")
+        let screen = app.frame
+        let crop = [(cover.minX - screen.minX) / screen.width, (cover.minY - screen.minY) / screen.height,
+                    cover.width / screen.width, cover.height / screen.height].map { Double($0) }
+        try JSONEncoder().encode(crop).write(to: cue.appendingPathExtension("start"), options: .atomic)
+        let ready = cue.appendingPathExtension("ready")
+        let deadline = Date().addingTimeInterval(10)
+        while !FileManager.default.fileExists(atPath: ready.path) && Date() < deadline { Thread.sleep(forTimeInterval: 0.07) }
+        guard FileManager.default.fileExists(atPath: ready.path) else { return }
+        let start = card.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.48))
+        let end = card.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.48))
+        Thread.sleep(forTimeInterval: 0.65)
+        let swipe = Date().timeIntervalSince1970
+        start.press(forDuration: 0.12, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.16)
+        XCTAssertTrue(archived.waitForExistence(timeout: 8))
+        Thread.sleep(forTimeInterval: 0.75)
+        let tap = Date().timeIntervalSince1970
+        archived.tap()
+        let reopened = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in card.value as? String == "Groceries" }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [reopened], timeout: 8), .completed)
+        Thread.sleep(forTimeInterval: 0.7)
+        try JSONEncoder().encode([swipe, tap, Date().timeIntervalSince1970]).write(to: cue.appendingPathExtension("stop"), options: .atomic)
 
     }
 
@@ -57,6 +93,7 @@ import XCTest
         let card = app.descendants(matching: .any)["closed-sticky-top"].firstMatch
         let shelf = app.descendants(matching: .any)["closed-sticky-recents"].firstMatch
         let thumbnails = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "closed-recent-"))
+        selectFountainPen(app)
         // Measure the Duo simulator's response to rotation independently of the cover fixture.
         XCUIDevice.shared.orientation = .landscapeLeft
         let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -65,13 +102,28 @@ import XCTest
         let nativeLandscape = XCTWaiter.wait(for: [rotated], timeout: 8) == .completed
         let fullAfterRotation = XCUIScreen.main.screenshot()
         capture(fullAfterRotation, named: nativeLandscape ? "Closed sticky notes - landscape simulator" : "Duo simulator after landscape request", frame: app.frame)
-        if nativeLandscape { assertLandscape(app, in: app.frame) }
-        let landscapeRatio = fullAfterRotation.image.size.width / fullAfterRotation.image.size.height
-        if !nativeLandscape || abs(landscapeRatio - 1280.0 / 900.0) > 0.008 {
-            let viewport = try launchCoverFormat("landscape", in: app)
-            captureCover(format: "landscape", viewport: viewport, screen: app.frame)
-            assertLandscape(app, in: viewport)
+        if nativeLandscape {
+            assertLandscape(app, in: app.frame)
+            verifyFountainPen(app)
+            XCTAssertEqual(card.value as? String, "Groceries")
         }
+        let landscapeRatio = fullAfterRotation.image.size.width / fullAfterRotation.image.size.height
+        var cover = app.frame
+        if !nativeLandscape || abs(landscapeRatio - 1280.0 / 900.0) > 0.008 {
+            _ = try launchCoverFormat("portrait", in: app)
+            selectFountainPen(app)
+            let rotate = app.buttons["focused-rotate-cover"]
+            waitForHittable(rotate, in: app)
+            rotate.tap()
+            cover = try measureCoverFormat("landscape", in: app)
+            XCTAssertEqual(card.value as? String, "Groceries")
+            captureCover(format: "landscape", viewport: cover, screen: app.frame)
+            assertLandscape(app, in: cover)
+            verifyFountainPen(app)
+        }
+
+        let noteID = try XCTUnwrap(app.launchEnvironment["STILL_FOCUSED_RUN"])
+        try recordNoteSwitch(app: app, card: card, archived: app.buttons["closed-recent-\(noteID)"], cover: cover)
 
         let other = thumbnails.firstMatch
         waitForHittable(other, in: app)
@@ -81,10 +133,39 @@ import XCTest
         XCTAssertEqual(XCTWaiter.wait(for: [reopened], timeout: 10), .completed, app.debugDescription)
     }
 
+    private func revealPen(_ app: XCUIApplication) -> XCUIElement {
+        let show = app.buttons["Show tools"]
+        if show.waitForExistence(timeout: 2), show.isHittable { show.tap() }
+        let pen = app.buttons["editor-pens"]
+        waitForHittable(pen, in: app)
+        return pen
+    }
+
+    private func selectFountainPen(_ app: XCUIApplication) {
+        let pen = revealPen(app)
+        if !pen.isSelected { pen.tap() }
+        pen.tap()
+        tapButton("quick-pen-fountain", in: app)
+        tapButton("pen-palette-done", in: app)
+        XCTAssertEqual(pen.value as? String, "Fountain pen")
+        tapButton("Hide tools", in: app)
+    }
+
+    private func verifyFountainPen(_ app: XCUIApplication) {
+        let pen = revealPen(app)
+        XCTAssertTrue(pen.isSelected)
+        XCTAssertEqual(pen.value as? String, "Fountain pen")
+        tapButton("Hide tools", in: app)
+    }
+
     private func launchCoverFormat(_ format: String, in app: XCUIApplication) throws -> CGRect {
         app.terminate()
         app.launchEnvironment["STILL_FOCUSED_COVER_FORMAT"] = format
         app.launch()
+        return try measureCoverFormat(format, in: app)
+    }
+
+    private func measureCoverFormat(_ format: String, in app: XCUIApplication) throws -> CGRect {
         let viewport = app.descendants(matching: .any)["focused-closed-viewport"].firstMatch
         XCTAssertTrue(viewport.waitForExistence(timeout: 12), app.debugDescription)
         let raw = try XCTUnwrap(viewport.value as? String)

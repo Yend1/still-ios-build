@@ -10,6 +10,17 @@ import XCTest
     }
     override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
 
+    func testPeelingEitherWayRequiresDistanceOrAnIntentionalOutwardFlick() {
+        for direction: CGFloat in [-1, 1] {
+            XCTAssertTrue(StickyPeelPolicy.shouldFile(progress: direction * 0.42, velocity: 0, cancelled: false))
+            XCTAssertTrue(StickyPeelPolicy.shouldFile(progress: direction * 0.16, velocity: direction * 1.8, cancelled: false))
+            XCTAssertFalse(StickyPeelPolicy.shouldFile(progress: direction * 0.16, velocity: 0, cancelled: false))
+            XCTAssertFalse(StickyPeelPolicy.shouldFile(progress: direction * 0.04, velocity: direction * 2.5, cancelled: false))
+            XCTAssertFalse(StickyPeelPolicy.shouldFile(progress: direction * 0.43, velocity: -direction, cancelled: false))
+            XCTAssertFalse(StickyPeelPolicy.shouldFile(progress: direction * 0.88, velocity: 0, cancelled: true))
+        }
+    }
+
     func testThumbnailFitsPageAndShowsPencilFinelinerAndHighlightAtTheirPageCoordinates() throws {
         var page = NotePage(stickyColor: "#FFFFFF", paper: .blank)
         let pencilPath = [CGPoint(x: 82, y: 140), CGPoint(x: 305, y: 140)]

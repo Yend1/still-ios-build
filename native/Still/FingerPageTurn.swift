@@ -6,18 +6,27 @@ import UIKit.UIGestureRecognizerSubclass
 final class FingerPageTurn: UIGestureRecognizer {
     var accepts: (CGPoint) -> Bool = { _ in true }
     var requiresInwardEdgeDrag = true
+    var tracksMovingSheet = false
     private(set) var start = CGPoint.zero
     private(set) var current = CGPoint.zero
     var travel: CGFloat { current.x - start.x }
     private(set) var velocity: CGFloat = 0
     private var previousTime: TimeInterval = 0
     private var tracked: UITouch?
+    private var windowStart: CGPoint?
+
+    private func location(_ touch: UITouch) -> CGPoint {
+        guard let windowStart, let window = view?.window else { return touch.location(in: view) }
+        let point = touch.location(in: window)
+        return CGPoint(x: start.x + point.x - windowStart.x, y: start.y + point.y - windowStart.y)
+    }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         guard tracked == nil, touches.count == 1, let touch = touches.first, touch.type == .direct,
               accepts(touch.location(in: view)) else { state = state == .possible ? .failed : .cancelled; return }
         tracked = touch
         start = touch.location(in: view)
+        if tracksMovingSheet, let window = view?.window { windowStart = touch.location(in: window) }
         current = start
         previousTime = touch.timestamp
     }
@@ -36,7 +45,7 @@ final class FingerPageTurn: UIGestureRecognizer {
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let touch = tracked, touches.contains(touch) else { return }
-        let point = touch.location(in: view)
+        let point = location(touch)
         let dx = point.x - start.x
         if state == .possible {
             let intent = Self.initialState(from: start, to: point, width: view?.bounds.width ?? 0,
@@ -52,7 +61,7 @@ final class FingerPageTurn: UIGestureRecognizer {
     }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         if let touch = tracked, touches.contains(touch) {
-            current = touch.location(in: view)
+            current = location(touch)
             if touch.timestamp - previousTime > 0.12 { velocity = 0 }
         }
         state = state == .possible ? .failed : .ended
@@ -60,7 +69,7 @@ final class FingerPageTurn: UIGestureRecognizer {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         state = state == .possible ? .failed : .cancelled
     }
-    override func reset() { super.reset(); tracked = nil; current = start; velocity = 0 }
+    override func reset() { super.reset(); tracked = nil; windowStart = nil; current = start; velocity = 0 }
 }
 
 /// Both sides of the moving sheet use the outgoing page. The space beyond

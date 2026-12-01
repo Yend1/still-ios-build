@@ -86,6 +86,7 @@ struct ClosedStickyStack: View {
     var returnPosture: ((NotebookFoldIntent.Status, Double?) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.automaticCaptureAllowed) private var automaticCaptureAllowed
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var returning = ClosedCaptureFlow(returnsWhenOpened: true)
     @State private var lastDegrees: Double?
     @State private var editorsBusy = false
@@ -101,26 +102,15 @@ struct ClosedStickyStack: View {
             let contentHeight = max(1, size.height - topInset - bottomInset)
             let shelfWidth = compact ? min(size.width * 0.34, size.height * 0.80) : size.width - inset * 2
             let recent = store.recentClosedNotes
-            Group {
-                if compact {
-                    HStack(spacing: inset * 1.3) {
-                        activeCard
-                        recentShelf(recent, width: shelfWidth, height: contentHeight, vertical: true)
-                            .frame(width: shelfWidth)
-                    }
-                } else {
-                    let gap = max(14, min(28, size.height * 0.035))
-                    let shelfHeight = max(shelfLabelHeight + 38, min(shelfWidth * 0.47, size.height * 0.29))
-                    let heroHeight = max(1, min(shelfWidth * 1.12, contentHeight - gap - shelfHeight))
-                    VStack(spacing: 0) {
-                        Spacer(minLength: 0)
-                        activeCard.frame(height: heroHeight)
-                        Spacer().frame(height: gap)
-                        recentShelf(recent, width: shelfWidth, height: shelfHeight, vertical: false)
-                            .frame(height: shelfHeight, alignment: .top)
-                        Spacer(minLength: 0)
-                    }
-                }
+            let gap = max(14, min(28, size.height * 0.035))
+            let shelfHeight = compact ? contentHeight : max(shelfLabelHeight + 38, min(shelfWidth * 0.47, size.height * 0.29))
+            let heroHeight = max(1, min(shelfWidth * 1.12, contentHeight - gap - shelfHeight))
+            // Both orientations keep the same editor instance, its selection and its Pencil session.
+            let layout = compact ? AnyLayout(HStackLayout(spacing: inset * 1.3)) : AnyLayout(VStackLayout(spacing: gap))
+            layout {
+                activeCard.frame(height: compact ? contentHeight : heroHeight)
+                recentShelf(recent, width: shelfWidth, height: shelfHeight, vertical: compact)
+                    .frame(width: compact ? shelfWidth : nil, height: shelfHeight, alignment: .top)
             }
             .padding(.horizontal, inset)
             .padding(.top, topInset)
@@ -146,13 +136,15 @@ struct ClosedStickyStack: View {
         if let id = store.library.closedStickySlots?.top, let book = store.notebook(id),
            book.kind == .quickNote, book.deletedAt == nil, !NotebookPIN.isLocked(id), !book.pages.isEmpty {
             let page = book.pages[min(max(0, book.lastPage), book.pages.count - 1)]
-            ClosedStickyPaper(color: page.stickyColor ?? book.color, miniature: false) {
-                EditorView(store: store, bookID: id, stickySlot: .top, pushSticky: {
-                    do { _ = try store.advanceClosedSticky(.top, expected: id) }
-                    catch { store.error = error.localizedDescription }
-                })
-                .id(id)
+            ClosedStickyPeelCard(color: page.stickyColor ?? book.color, nextColor: store.nextClosedStickyColor(in: .top),
+                                 archive: {
+                do { _ = try store.advanceClosedSticky(.top, expected: id); return true }
+                catch { store.error = error.localizedDescription; return false }
+            }) { motion in
+                EditorView(store: store, bookID: id, stickySlot: .top, stickyPeel: motion)
             }
+            .id(id)
+            .transition(reduceMotion ? .opacity : .asymmetric(insertion: .offset(y: 8).combined(with: .opacity), removal: .opacity))
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Writing note")
             .accessibilityValue(book.title)
@@ -205,7 +197,11 @@ struct ClosedStickyStack: View {
             let page = note.pages[min(max(0, note.lastPage), note.pages.count - 1)]
             Button {
                 guard !editorsBusy else { return }
-                do { try store.openRecentClosedNote(note.id) }
+                do {
+                    try withAnimation(.easeOut(duration: reduceMotion ? 0.12 : 0.19)) {
+                        try store.openRecentClosedNote(note.id)
+                    }
+                }
                 catch { store.error = error.localizedDescription }
             } label: {
                 ClosedStickyPaper(color: page.stickyColor ?? note.color, miniature: true) {
