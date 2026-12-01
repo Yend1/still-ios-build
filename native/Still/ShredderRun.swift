@@ -7,6 +7,33 @@ struct MarkedPaperStack: Identifiable {
     var first: ShredQueueItem { pages[0] }
 }
 
+private struct ShredPaperPicture: Equatable {
+    let original: NotePage
+    let live: NotePage?
+    let remaining: Double
+    let assets: URL
+    let warm: Bool
+    let longestEdge: CGFloat
+
+    func render() -> UIImage {
+        let canvas = original.canvas.size
+        let scale = min(2, longestEdge / max(1, canvas.width, canvas.height))
+        let size = CGSize(width: canvas.width * scale, height: canvas.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            let cg = context.cgContext
+            cg.scaleBy(x: scale, y: scale)
+            PageRenderer.draw(page: original, assets: assets, in: cg, warm: warm)
+            if let live {
+                cg.scaleBy(x: canvas.width / live.canvas.size.width,
+                           y: canvas.height * remaining / live.canvas.size.height)
+                PageRenderer.draw(page: live, assets: assets, in: cg, warm: warm)
+            }
+        }
+    }
+}
+
 @MainActor final class ShredderRun: ObservableObject {
     @Published private(set) var stacks: [MarkedPaperStack] = []
     @Published private(set) var selection: UUID?
@@ -21,7 +48,12 @@ struct MarkedPaperStack: Identifiable {
     let bin = ShredderBin()
     private weak var store: NotebookStore?
     private var timer: Task<Void, Never>?
+    private var checkpoint: Task<Void, Never>?
+    private var previewJob: Task<Void, Never>?
+    private var previews: [UUID: (ShredPaperPicture, UIImage)] = [:]
+    private let worker = ShredderCutWorker()
     private var saved = 0.0
+    private var wroteDuringFeed = false
     private let feedback = ShredderFeedback()
     var active: MarkedPaperStack? { stacks.first { $0.id == selection } }
     var feeding: Bool { inserted && motorOn }
@@ -34,16 +66,11 @@ struct MarkedPaperStack: Identifiable {
         bin.restore(entries.map { .init(seed: $0.seed, progress: CGFloat($0.consumedFraction), thumbnail: nil) }) { seed in
             guard let entry = references[seed],
                   let page = store.shredOriginal(bookID: entry.bookID, pageID: entry.pageID) else { return nil }
-            return Self.render(page, store: store, longestEdge: 120)
+            return ShredPaperPicture(original: page, live: nil, remaining: 1, assets: store.assets,
+                                     warm: store.library.preferences.warmPaper, longestEdge: 120).render()
         }
         binCount = entries.count
         refreshQueue()
-    }
-
-    private static func render(_ page: NotePage, store: NotebookStore, longestEdge: CGFloat) -> UIImage {
-        let size = page.canvas.size
-        return PageRenderer.image(page: page, assets: store.assets, warm: store.library.preferences.warmPaper,
-                                  scale: min(2, longestEdge / max(1, size.width, size.height)))
     }
 
     private func refreshQueue(prefer pageID: UUID? = nil) {
@@ -66,28 +93,37 @@ struct MarkedPaperStack: Identifiable {
         let item = stack?.first
         progress = item?.progress ?? 0
         saved = progress
-        image = paperImage(item, longestEdge: 880)
+        previewJob?.cancel()
+        image = picture(item, longestEdge: 880).map { job in
+            if let (existing, image) = previews[job.original.id], existing == job { return image }
+            return job.render()
+        }
         let nextGroup = stacks.count > 1 ? stacks.firstIndex { $0.id == stack?.id }.map { stacks[($0 + 1) % stacks.count] } : nil
-        nextStackImage = paperImage(nextGroup?.first, longestEdge: 235)
-        if let nextSheet = stack?.pages.dropFirst().first {
-            nextImage = paperImage(nextSheet, longestEdge: 235)
-        } else {
-            nextImage = nextStackImage
+        let following = picture(stack?.pages.dropFirst().first, longestEdge: 880)
+        let separate = picture(nextGroup?.first, longestEdge: 235)
+        let jobs = [following, separate].compactMap { $0 }
+        previews = previews.filter { entry in jobs.contains(entry.value.0) }
+        nextStackImage = separate.flatMap { previews[$0.original.id]?.1 }
+        nextImage = following.flatMap { previews[$0.original.id]?.1 } ?? (following == nil ? nextStackImage : nil)
+        let missing = jobs.filter { previews[$0.original.id] == nil }
+        guard !missing.isEmpty else { return }
+        previewJob = Task { [weak self] in
+            for job in missing {
+                guard !Task.isCancelled else { return }
+                let image = await Task.detached(priority: .utility) { autoreleasepool { job.render() } }.value
+                guard !Task.isCancelled, let self else { return }
+                self.previews[job.original.id] = (job, image)
+                if job == separate { self.nextStackImage = image }
+                if job == following || following == nil { self.nextImage = image }
+            }
         }
     }
 
-    private func paperImage(_ item: ShredQueueItem?, longestEdge: CGFloat) -> UIImage? {
+    private func picture(_ item: ShredQueueItem?, longestEdge: CGFloat) -> ShredPaperPicture? {
         guard let item, let store, let original = store.shredOriginal(bookID: item.bookID, pageID: item.pageID) else { return nil }
-        let base = Self.render(original, store: store, longestEdge: longestEdge)
-        guard item.progress > 0, let live = store.notebook(item.bookID)?.pages.first(where: { $0.id == item.pageID }) else { return base }
-        // The surviving paper may have been written on since it was pulled from the rollers.
-        let top = Self.render(live, store: store, longestEdge: longestEdge)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = base.scale
-        return UIGraphicsImageRenderer(size: base.size, format: format).image { _ in
-            base.draw(at: .zero)
-            top.draw(in: CGRect(x: 0, y: 0, width: base.size.width, height: base.size.height * CGFloat(1 - item.progress)))
-        }
+        let live = item.progress > 0 ? store.notebook(item.bookID)?.pages.first(where: { $0.id == item.pageID }) : nil
+        return ShredPaperPicture(original: original, live: live, remaining: 1 - item.progress, assets: store.assets,
+                                 warm: store.library.preferences.warmPaper, longestEdge: longestEdge)
     }
 
     func nextStack() {
@@ -122,13 +158,27 @@ struct MarkedPaperStack: Identifiable {
     func stop() {
         timer?.cancel()
         timer = nil
+        checkpoint?.cancel()
+        checkpoint = nil
         motorOn = false
         feedback.stop()
-        if inserted { _ = persist() }
+        if inserted, let item = active?.first {
+            guard persist() else { return }
+            if progress == 1 { finishSheet(item) }
+        }
+        if wroteDuringFeed, let store {
+            wroteDuringFeed = false
+            if store.saveStatus != "Saved on this device" && !store.saveNow() {
+                fail(ShredError.invalidFraction, in: store)
+            }
+        }
     }
 
     func suspend() {
         stop()
+        previewJob?.cancel()
+        previewJob = nil
+        previews.removeAll()
         inserted = false
         image = nil
         nextImage = nil
@@ -155,48 +205,74 @@ struct MarkedPaperStack: Identifiable {
 
     func advance(seconds: Double) {
         guard feeding, seconds.isFinite, seconds > 0 else { return }
+        if let store, store.saveStatus == "Save failed" { fail(ShredError.invalidFraction, in: store); return }
         guard let item = active?.first else { stop(); return }
         let value = min(1, progress + seconds / 6.2)
         // Rendering stays smooth while library checkpoints are batched. Stop and exit save the exact last cut.
-        progress = value
-        bin.feed(CGFloat(value))
-        if value >= 1 {
-            guard persist() else { return }
-            let bundle = item.markedAsNotebook ? item.bookID : nil
-            let next = active?.pages.dropFirst().first?.pageID
-            inserted = false
-            refreshQueue(prefer: next)
-            if let bundle, active?.first.bookID == bundle, active?.first.markedAsNotebook == true,
-               let nextItem = active?.first, let image {
-                inserted = true
-                bin.beginPage(image, seed: nextItem.seed, startingAt: CGFloat(progress))
-            } else {
-                timer?.cancel()
-                timer = nil
-                feedback.stop()
+        if value > progress {
+            progress = value
+            bin.feed(CGFloat(value))
+        }
+        guard checkpoint == nil, value == 1 || value - saved >= 0.16, let store else { return }
+        // Give a slow disk time to finish the last partial checkpoint. The
+        // animation and final cut can continue without queuing redundant snapshots.
+        if value < 1 && wroteDuringFeed && store.saveStatus == "Saving…" { return }
+        do {
+            guard let cut = try store.nextShredderCut(bookID: item.bookID, pageID: item.pageID, to: value) else { return }
+            checkpoint = Task { [weak self, worker] in
+                do {
+                    let prepared = try await worker.prepare(cut)
+                    guard !Task.isCancelled, let self else { prepared.discard(); return }
+                    try store.commitShredderCut(prepared, synchronously: false)
+                    self.checkpoint = nil
+                    self.wroteDuringFeed = true
+                    if self.saved == 0 { self.binCount += 1 }
+                    self.saved = value
+                    if value == 1 { self.finishSheet(item) }
+                } catch {
+                    guard !Task.isCancelled, let self else { return }
+                    self.fail(error, in: store)
+                }
             }
-        } else if value - saved >= 0.16 {
-            _ = persist()
+        } catch { fail(error, in: store) }
+    }
+
+    private func finishSheet(_ item: ShredQueueItem) {
+        let next = active?.pages.dropFirst().first?.pageID
+        inserted = false
+        refreshQueue(prefer: next)
+        if motorOn, item.markedAsNotebook, let next, let nextItem = active?.first,
+           nextItem.pageID == next, nextItem.bookID == item.bookID, let image {
+            inserted = true
+            bin.beginPage(image, seed: nextItem.seed, startingAt: CGFloat(progress))
+        } else {
+            timer?.cancel()
+            timer = nil
+            feedback.stop()
         }
     }
 
     @discardableResult private func persist() -> Bool {
         guard let store, let item = active?.first else { return false }
-        guard progress > saved else { return true }
         do {
+            if progress <= saved { return true }
             try store.advanceShredding(bookID: item.bookID, pageID: item.pageID, to: progress)
+            wroteDuringFeed = false
             if saved == 0 { binCount = store.shredBinEntries.count }
             saved = progress
             return true
         } catch {
-            timer?.cancel()
-            timer = nil
-            motorOn = false
-            inserted = false
-            feedback.stop()
-            self.error = error.localizedDescription
-            open(store)
+            fail(error, in: store)
             return false
         }
+    }
+
+    private func fail(_ reason: Error, in store: NotebookStore) {
+        timer?.cancel(); timer = nil
+        checkpoint?.cancel(); checkpoint = nil
+        inserted = false; motorOn = false
+        feedback.stop()
+        error = reason.localizedDescription
+        open(store)
     }
 }

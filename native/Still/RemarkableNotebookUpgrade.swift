@@ -124,7 +124,7 @@ import CryptoKit
         var hasSeparatedPages = false
         for index in book.pages.indices {
             let current = book.pages[index]
-            guard current.background == nil, current.originalTemplateVisible == nil, let pdf = current.pdf else { continue }
+            guard current.imageBackground == nil, current.background == nil, current.originalTemplateVisible == nil, let pdf = current.pdf else { continue }
             guard try original(pdf.file) == display else { continue }
             guard sourcePages.indices.contains(pdf.index), current.inkRevision < Int.max else { throw Failure.invalidReference }
             matchedSourcePages.insert(current.id)
@@ -223,6 +223,6 @@ import CryptoKit
 extension Notebook {
     var hasOriginalLayersToRecover: Bool {
         deletedAt == nil && sourceArchive?.lowercased().hasSuffix(".stillremarkable") == true
-            && pages.contains { $0.pdf != nil && $0.background == nil && $0.originalTemplateVisible == nil }
+            && pages.contains { $0.pdf != nil && $0.background == nil && $0.imageBackground == nil && $0.originalTemplateVisible == nil }
     }
 }

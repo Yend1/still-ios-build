@@ -44,7 +44,7 @@ import XCTest
         XCTAssertTrue(StickyPeelPolicy.resized(from: portraitCard, to: CGSize(width: 339, height: 399)))
     }
 
-    func testThumbnailFitsPageAndShowsPencilFinelinerAndHighlightAtTheirPageCoordinates() throws {
+    func testThumbnailFitsPageAndShowsPencilFinelinerAndHighlightAtTheirPageCoordinates() async throws {
         var page = NotePage(stickyColor: "#FFFFFF", paper: .blank)
         let pencilPath = [CGPoint(x: 82, y: 140), CGPoint(x: 305, y: 140)]
         let stroke = try XCTUnwrap(HeldPencilInk.stroke(pencilPath, ink: PKInk(.pen, color: .black), diameter: 18))
@@ -75,6 +75,13 @@ import XCTest
             host.didMove(toParent: parent)
             host.view.setNeedsLayout()
             host.view.layoutIfNeeded()
+            func ready(_ view: UIView) -> Bool {
+                if let thumbnail = view as? ClosedStickyThumbnail.Thumbnail { return thumbnail.imageView.image != nil }
+                return view.subviews.contains(where: ready)
+            }
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !ready(host.view), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertTrue(ready(host.view), "The shelf did not display its rendered thumbnail")
             let format = UIGraphicsImageRendererFormat()
             format.scale = 2
             let rendered = UIGraphicsImageRenderer(size: size, format: format).image { renderer in

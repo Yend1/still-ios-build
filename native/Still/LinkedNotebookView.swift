@@ -56,13 +56,13 @@ private struct NotebookVisit: Equatable {
         guard exists(target) else { missingPage = true; return }
         guard target.id != current.notebookID || target.pageID != request.sourcePageID else { return }
         history.append(NotebookVisit(notebookID: current.notebookID, pageID: request.sourcePageID, reading: reading))
-        store.saveNow()
+        store.flushNavigationEdits()
         current = NotebookVisit(notebookID: target.id, pageID: target.pageID, reading: reading)
         navigationSequence += 1
     }
 
     private func goBack() {
-        store.saveNow()
+        store.flushNavigationEdits()
         while let previous = history.popLast() {
             if let id = previous.pageID, exists(NotebookDestination(id: previous.notebookID, pageID: id)) {
                 current = previous

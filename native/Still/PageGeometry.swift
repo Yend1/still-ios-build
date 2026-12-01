@@ -60,7 +60,7 @@ extension NotePage {
     var textRect: CGRect { CGRect(x: 72, y: 90, width: canvas.size.width - 144, height: max(0, canvas.size.height - 164)) }
     var canAdoptViewport: Bool {
         geometry == nil && text.isEmpty && recognizedText.isEmpty && sourceText == nil
-            && background == nil && pdf == nil && referenceArtwork == nil && textLayout == nil
+            && background == nil && imageBackground == nil && pdf == nil && referenceArtwork == nil && textLayout == nil
             && (links?.isEmpty ?? true) && (quickNotes?.isEmpty ?? true)
             && layers.allSatisfy { ($0.highlights?.isEmpty ?? true) && ($0.fineliners?.isEmpty ?? true) && ($0.data.isEmpty || (try? PKDrawing(data: $0.data).strokes.isEmpty) == true) }
     }

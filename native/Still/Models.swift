@@ -51,6 +51,8 @@ struct NotePage: Identifiable, Codable, Equatable {
     var recognizedText = ""
     var sourceText: String? = nil
     var background: String? = nil
+    // A photo chosen in Still sits over the original paper or imported page.
+    var imageBackground: String? = nil
     var bookmarked = false
     var tags: [String] = []
     var inkRevision = 0
@@ -67,6 +69,22 @@ struct NotePage: Identifiable, Codable, Equatable {
     // Explicit intent for newly created paper. Nil preserves legacy/imported
     // template layout even when its dimensions happen to match this device.
     var sizing: PageSizing? = nil
+
+    /// Project the selected photo into the renderer's paper slot. The saved
+    /// document keeps its source references, navigation, and layer visibility.
+    var displayedPaper: NotePage {
+        guard let imageBackground else { return self }
+        var visible = self
+        visible.background = imageBackground
+        visible.imageBackground = nil
+        visible.pdf = nil
+        visible.originalTemplateVisible = nil
+        visible.referenceArtwork?.showsPaper = false
+        visible.links = nil
+        return visible
+    }
+
+    var rasterAssets: [String] { [background, imageBackground].compactMap { $0 } }
 }
 
 enum PageTextLayout: String, Codable { case preview }
@@ -119,6 +137,22 @@ struct Notebook: Identifiable, Codable, Equatable {
     var kind: NotebookKind? = nil
     var coverPage: NotebookCoverPage? = nil
     var lastOpenedAt: Date? = nil
+
+    func hasRemovableBackground(on page: NotePage) -> Bool {
+        page.imageBackground != nil || hasLegacyImageBackground(on: page)
+    }
+
+    // Earlier versions used the same field for a chosen photo, a rendered
+    // EPUB page, preview-library artwork, and a physical shred remnant.
+    func hasLegacyImageBackground(on page: NotePage) -> Bool {
+        guard let image = page.background, page.pdf == nil, page.textLayout != .preview,
+              page.sourceText == nil, image != page.geometry?.shredBackdrop?.file else { return false }
+        if page.sizing == .device || sourceArchive == nil { return true }
+        // Imported PDF and tablet originals use PDF references. A user-applied
+        // photo over one of those pages is the only non-remnant raster.
+        let ext = sourceArchive.map { URL(fileURLWithPath: $0).pathExtension.lowercased() }
+        return ext == "pdf" || ext == "stillremarkable"
+    }
 
     var coverPageIndex: Int {
         coverPage == .firstPage ? 0 : min(max(0, lastPage), max(0, pages.count - 1))
@@ -179,7 +213,7 @@ struct Preferences: Codable, Equatable {
 }
 
 struct Library: Codable {
-    static let currentVersion = 20
+    static let currentVersion = 21
     var version = Library.currentVersion
     var notebooks: [Notebook] = []
     var folders: [String] = ["Personal", "Projects", "Work"]

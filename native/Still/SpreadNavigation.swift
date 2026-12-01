@@ -99,7 +99,8 @@ struct NotebookHingeObserver: ViewModifier {
         #if DEBUG && targetEnvironment(simulator)
         if FocusedNotebookFixture.runID != nil {
             content.onAppear {
-                if FocusedNotebookFixture.closedCover { changed(.closed, 0) }
+                if FocusedNotebookFixture.closedCover || FocusedNotebookFixture.launchPosture == "closed" { changed(.closed, 0) }
+                else if FocusedNotebookFixture.launchPosture == "unavailable" { changed(.unavailable, nil) }
                 else { changed(.flat, 180) }
             }
         } else {
@@ -117,6 +118,6 @@ struct NotebookHingeObserver: ViewModifier {
                     : hinge.status == .closed ? .closed : hinge.status == .partiallyOpen ? .partial : .unavailable
                 changed(status, hinge.angle.degrees)
             }
-        } else { content }
+        } else { content.onAppear { changed(.unavailable, nil) } }
     }
 }

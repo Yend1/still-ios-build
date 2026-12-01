@@ -28,6 +28,7 @@ enum NotebookToolbarTool: Equatable {
     @ObservedObject var store: NotebookStore
     let bookID: UUID
     let stickyPeel: ((StickyPeelEvent) -> Void)?
+    let closeToLibrary: (() -> Void)?
     let stickySlot: ClosedStickySlot?
     let startInReadingMode: Bool
     let initialPageID: UUID?
@@ -97,7 +98,8 @@ enum NotebookToolbarTool: Equatable {
 
     init(store: NotebookStore, bookID: UUID, initialPageID: UUID? = nil, startInReadingMode: Bool = false,
          navigationSequence: Int = 0, followLink: ((PageLinkRequest, Bool) -> Void)? = nil,
-         returnFromLink: (() -> Void)? = nil, stickySlot: ClosedStickySlot? = nil, stickyPeel: ((StickyPeelEvent) -> Void)? = nil) {
+         returnFromLink: (() -> Void)? = nil, stickySlot: ClosedStickySlot? = nil, stickyPeel: ((StickyPeelEvent) -> Void)? = nil,
+         closeToLibrary: (() -> Void)? = nil) {
         self.store = store; self.bookID = bookID; self.startInReadingMode = startInReadingMode
         self.initialPageID = initialPageID
         self.navigationSequence = navigationSequence
@@ -105,6 +107,7 @@ enum NotebookToolbarTool: Equatable {
         self.returnFromLink = returnFromLink
         self.stickySlot = stickySlot
         self.stickyPeel = stickyPeel
+        self.closeToLibrary = closeToLibrary
         let book = store.notebook(bookID)
         let target = initialPageID.flatMap { id in book?.pages.firstIndex(where: { $0.id == id }) } ?? book?.lastPage ?? 0
         _index = State(initialValue: min(max(0, target), max(0, (book?.pages.count ?? 1) - 1)))
@@ -283,7 +286,7 @@ enum NotebookToolbarTool: Equatable {
             } catch is CancellationError { }
             catch { store.error = error.localizedDescription }
         }
-        .onDisappear { cancelRecognition(); store.saveNow() }
+        .onDisappear { cancelRecognition(); store.flushNavigationEdits() }
         .onChange(of: store.library.preferences.toolWidths) { _, values in session.refreshToolSettings(values) }
         .onChange(of: store.library.preferences.toolWidthPresets) { _, values in session.refreshWidthPresets(values) }
         .onChange(of: store.library.preferences.toolDensities) { _, values in session.refreshDensitySettings(values) }
@@ -346,11 +349,11 @@ enum NotebookToolbarTool: Equatable {
             guard let current = book, current.deletedAt == nil, !current.pages.isEmpty else { dismiss(); return }
             if index >= current.pages.count { index = current.pages.count - 1 }
         }) { ShredderScreen(store: store) }
-        .fullScreenCover(item: $captureDestination, onDismiss: { store.saveNow() }) { _ in
-            ClosedStickyStack(store: store) { status, degrees in
+        .fullScreenCover(item: $captureDestination, onDismiss: { store.flushNavigationEdits() }) { _ in
+            ClosedStickyStack(store: store, returnPosture: { status, degrees in
                 captureFlow.receive(status)
                 if let value = foldIntent.update(status: status, degrees: degrees) { requestSpread(value) }
-            }
+            })
         }
         .sheet(item: $panel, onDismiss: {
             editingStickyLayer = nil; deletingStickyLayer = nil
@@ -464,7 +467,7 @@ enum NotebookToolbarTool: Equatable {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 120))], spacing: 18) {
                 ForEach(Paper.allCases.filter { $0.category == category }) { paper in
                     Button {
-                        updatePage { $0.paper = paper; $0.background = nil; $0.pdf = nil; $0.originalTemplateVisible = nil; $0.referenceArtwork?.showsPaper = false; $0.links = nil; $0.sourceText = nil }; panel = nil
+                        updatePage { $0.paper = paper; $0.imageBackground = nil; $0.background = nil; $0.pdf = nil; $0.originalTemplateVisible = nil; $0.referenceArtwork?.showsPaper = false; $0.links = nil; $0.sourceText = nil }; panel = nil
                     } label: {
                         VStack { Image(uiImage: PageRenderer.image(page: NotePage(paper: paper, geometry: page?.geometry, sizing: page?.sizing), assets: store.assets, warm: store.library.preferences.warmPaper)).resizable().aspectRatio(page?.canvas.aspectRatio ?? 0.75, contentMode: .fit).overlay(RoundedRectangle(cornerRadius: 4).stroke(page?.paper == paper ? Palette.accent : Palette.muted.opacity(0.2), lineWidth: page?.paper == paper ? 2 : 1)); Text(paper.title).font(.caption) }
                     }.buttonStyle(.plain)
@@ -684,7 +687,9 @@ enum NotebookToolbarTool: Equatable {
             }
             Divider().padding(.horizontal, 10)
             HStack(spacing: 4) {
-                Button { store.saveNow(); dismiss() } label: { Label("Library", systemImage: "books.vertical").font(.caption) }
+                Button {
+                    if let closeToLibrary { closeToLibrary() } else { dismiss() }
+                } label: { Label("Library", systemImage: "books.vertical").font(.caption) }
                     .accessibilityLabel("Back to notebooks").padding(.leading, 12)
                 if book?.kind != .quickNote && !session.readOnly {
                     Button {
@@ -769,7 +774,13 @@ enum NotebookToolbarTool: Equatable {
                 }
             }
             Section("Background and export") {
-                Button("Image background", systemImage: "photo.on.rectangle") { imageTarget = page?.id; importingImage = true }.disabled(session.readOnly)
+                Button("Image background", systemImage: "photo.on.rectangle") { imageTarget = page?.id; importingImage = true }
+                    .disabled(session.readOnly).accessibilityIdentifier("set-image-background")
+                if let page, book?.hasRemovableBackground(on: page) == true {
+                    Button("Remove background", systemImage: "photo.badge.minus") {
+                        store.removeImageBackground(bookID: bookID, pageID: page.id)
+                    }.disabled(session.readOnly).accessibilityIdentifier("remove-image-background")
+                }
                 Button("Export notebook PDF", systemImage: "square.and.arrow.up") { export() }
                 Button("Export page PNG", systemImage: "photo") { exportImage() }
                 Button("Export page SVG", systemImage: "scribble.variable") {
@@ -814,7 +825,7 @@ enum NotebookToolbarTool: Equatable {
     }
     private func applyPendingSpread() {
         guard let value = pendingSpread, !navigationBusy, automaticCaptureAllowed else { return }
-        guard store.saveNow() else { return }
+        store.flushNavigationEdits()
         spreadNavigation.setSpread(value, current: page?.id, pages: book?.pages.map(\.id) ?? [])
         pendingSpread = nil
     }

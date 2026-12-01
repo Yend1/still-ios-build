@@ -48,7 +48,7 @@ jobs:
       matrix:
         suite: ${{ fromJSON(inputs.task == 'reader-tests' && '["reader"]' || (startsWith(inputs.task, 'ink-') || startsWith(inputs.task, 'shred-') || startsWith(inputs.task, 'cover-')) && '["notebook"]' || '["notebook","reader"]') }}
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: ${{ startsWith(inputs.task, 'cover-') && 60 || 40 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,7 +75,12 @@ jobs:
                        -only-testing:StillFocusedTests/ShredderBinTests -only-testing:StillFocusedUITests/ShredderJourneyTests)
           elif [[ "${{ inputs.task }}" == cover-* ]]; then
             test_args+=(-only-testing:StillFocusedTests/RecentClosedNotesTests -only-testing:StillFocusedUITests/ClosedStickyShelfJourneyTests
-                       -only-testing:StillFocusedUITests/ClosedCoverPenJourneyTests)
+                       -only-testing:StillFocusedUITests/ClosedCoverPenJourneyTests -only-testing:StillFocusedTests/ImageBackgroundTests
+                       -only-testing:StillFocusedUITests/NotebookBackgroundJourneyTests -only-testing:StillFocusedTests/LibraryCoverThumbnailTests
+                       -only-testing:StillFocusedTests/NotebookNavigationPerformanceTests -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests
+                       -only-testing:StillFocusedUITests/PopulatedLibraryJourneyTests -only-testing:StillFocusedTests/ShredderRunTests
+                       -only-testing:StillFocusedTests/ShredderBinTests -only-testing:StillFocusedTests/ShredderStoreTests
+                       -only-testing:StillFocusedUITests/ShredderJourneyTests)
           elif [[ "${{ inputs.task }}" == ink-* ]]; then
             test_args+=(-only-testing:StillFocusedTests/HeldInkShapeTests -only-testing:StillFocusedTests/PencilShapeHoldTests
                        -only-testing:StillFocusedTests/RecentClosedNotesTests -only-testing:StillFocusedTests/CoverPenSettingsTests

@@ -11,47 +11,74 @@ final class NotebookStore: ObservableObject {
     @Published var error: String?
     @Published private(set) var saveStatus = "Saved on this device"
     @Published private(set) var syncCheckpoint: SyncCheckpoint?
+    @Published private(set) var isLoading: Bool
     let root: URL
     lazy var syncController = NotebookSyncController(store: self)
     private var recognitionTasks: [UUID: Task<Void, Never>] = [:]
     private let recoveryIndex = RecoveryArchiveIndex { RecoveryArchiveHeader<RemarkablePackage.Document>.read(at: $0)?.id }
     let handwritingRecognition = HandwritingRecognition()
     private var loadedSafely = true
+    private let seedIfMissing: Bool
+    private var launchReadStarted = false
     private let fileWriter: LibraryFileWriter
     private let fileSession = LibraryFileWriter.Session()
     var assets: URL { root.appendingPathComponent("Assets", isDirectory: true) }
 
-    init(root: URL? = nil, seed: Bool = true) {
+    init(root: URL? = nil, seed: Bool = true, deferLoading: Bool = false) {
         let location = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Still", isDirectory: true)
         self.root = location
+        seedIfMissing = seed
+        isLoading = deferLoading
+        loadedSafely = !deferLoading
         fileWriter = LibraryFileWriter.shared(for: location)
+        if deferLoading { return }
         do {
             try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
-            if let (saved, recovered) = try fileWriter.load(for: fileSession) {
-                library = saved.library; syncCheckpoint = saved.checkpoint
-                if recovered { self.error = "Recovered the previous saved library. Export a backup now." }
-            } else if seed {
-                library = Library(notebooks: [], folders: [], folderNodes: [])
-                saveNow()
-            }
+            try installLoadedState(fileWriter.load(for: fileSession))
+        } catch { reportReadFailure(error) }
+    }
+
+    func loadForLaunch() async {
+        guard isLoading, !launchReadStarted else { return }
+        launchReadStarted = true
+        defer { isLoading = false }
+        do {
+            try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+            let state = try await fileWriter.loadForLaunch(for: fileSession)
+            loadedSafely = true
+            try installLoadedState(state)
+        } catch { reportReadFailure(error) }
+    }
+
+    private func installLoadedState(_ state: (LocalLibraryState, recovered: Bool)?) throws {
+        if let (saved, recovered) = state {
+            // The file reader already validated and normalized every page.
+            library = saved.library; syncCheckpoint = saved.checkpoint
+            if recovered { self.error = "Recovered the previous saved library. Export a backup now." }
+        } else if seedIfMissing {
+            library = Library(notebooks: [], folders: [], folderNodes: [])
+            saveNow()
+        } else {
             try library.prepareFolders()
-            let unifiedFolders = try library.unifyImportedFolders()
-            var cleanedTitle = false
-            for index in library.notebooks.indices {
-                let book = library.notebooks[index]
-                guard book.title.hasSuffix(" (restored)"), let name = book.sourceArchive,
-                      let document = RecoveryArchiveHeader<RemarkablePackage.Document>.read(at: assets.appendingPathComponent(name)) else { continue }
-                var clean = book.title
-                while clean != document.name && clean.hasSuffix(" (restored)") { clean.removeLast(" (restored)".count) }
-                if clean == document.name && clean != book.title {
-                    library.notebooks[index].title = clean; cleanedTitle = true
-                }
-            }
-            if unifiedFolders || cleanedTitle { scheduleSave() }
-        } catch {
-            loadedSafely = false
-            self.error = "Your library could not be opened. Existing files were preserved. \(error.localizedDescription)"
         }
+        let unifiedFolders = try library.unifyImportedFolders()
+        var cleanedTitle = false
+        for index in library.notebooks.indices {
+            let book = library.notebooks[index]
+            guard book.title.hasSuffix(" (restored)"), let name = book.sourceArchive,
+                  let document = RecoveryArchiveHeader<RemarkablePackage.Document>.read(at: assets.appendingPathComponent(name)) else { continue }
+            var clean = book.title
+            while clean != document.name && clean.hasSuffix(" (restored)") { clean.removeLast(" (restored)".count) }
+            if clean == document.name && clean != book.title {
+                library.notebooks[index].title = clean; cleanedTitle = true
+            }
+        }
+        if unifiedFolders || cleanedTitle { scheduleSave() }
+    }
+
+    private func reportReadFailure(_ error: Error) {
+        loadedSafely = false
+        self.error = "Your library could not be opened. Existing files were preserved. \(error.localizedDescription)"
     }
 
     /// Apply all matching local supplements. Each uses the current notebook after
@@ -61,7 +88,7 @@ final class NotebookStore: ObservableObject {
         func outstandingIndices() -> Set<Int> {
             guard let current = notebook(id), current.sourceArchive == archive, current.deletedAt == nil else { return [] }
             return Set(current.pages.compactMap { page in
-                page.originalTemplateVisible == nil && page.background == nil ? page.pdf?.index : nil
+                page.originalTemplateVisible == nil && page.background == nil && page.imageBackground == nil ? page.pdf?.index : nil
             })
         }
         guard !outstandingIndices().isEmpty,
@@ -172,7 +199,7 @@ final class NotebookStore: ObservableObject {
         library.notebooks.insert(note, at: 0); scheduleSave()
     }
 
-    func scheduleSave() {
+    func scheduleSave(immediately: Bool = false) {
         guard loadedSafely else { return }
         if saveStatus != "Saving…" { saveStatus = "Saving…" }
         // Assign missing legacy IDs once. Modern edits hand off only a
@@ -182,13 +209,25 @@ final class NotebookStore: ObservableObject {
             catch { reportSaveFailure(error); return }
         }
         let snapshot = LocalLibraryState(library: library, checkpoint: syncCheckpoint)
-        fileWriter.schedule(snapshot, for: fileSession) { [weak self] result in
+        fileWriter.schedule(snapshot, for: fileSession, delay: immediately ? 0 : 0.35) { [weak self] result in
             guard let self else { return }
             switch result {
             case .success: self.saveStatus = "Saved on this device"
             case .failure(let error): self.reportSaveFailure(error)
             }
         }
+    }
+
+    /// Normal navigation shares the editor's value snapshot. The serial writer
+    /// finishes it without holding the UI thread during the screen transition.
+    func flushNavigationEdits() {
+        fileWriter.expeditePendingSave(for: fileSession)
+    }
+
+    func requireWritableLibrary() throws {
+        guard loadedSafely else { throw StoreError.invalidBackup }
+        guard fileWriter.canEdit(fileSession) else { throw LibraryFileWriter.Failure.reopened }
+        if saveStatus == "Save failed", !saveNow() { throw CocoaError(.fileWriteUnknown) }
     }
 
     @discardableResult func saveNow() -> Bool {
@@ -573,7 +612,7 @@ final class NotebookStore: ObservableObject {
     }
 
     func setImageBackground(_ url: URL, bookID: UUID, pageID: UUID) throws {
-        guard notebook(bookID)?.pages.contains(where: { $0.id == pageID }) == true else { throw StoreError.invalidImage }
+        guard let book = notebook(bookID), let page = book.pages.first(where: { $0.id == pageID }) else { throw StoreError.invalidImage }
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max
@@ -583,7 +622,20 @@ final class NotebookStore: ObservableObject {
               let data = UIImage(cgImage: cg).pngData() else { throw StoreError.invalidImage }
         let name = "\(UUID().uuidString).png"
         try data.write(to: assets.appendingPathComponent(name), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        editPage(bookID, pageID) { $0.background = name; $0.pdf = nil; $0.originalTemplateVisible = nil; $0.referenceArtwork?.showsPaper = false; $0.sourceText = nil; $0.links = nil }
+        let replacesLegacyPhoto = book.hasLegacyImageBackground(on: page)
+        editPage(bookID, pageID) {
+            if replacesLegacyPhoto { $0.background = $0.geometry?.shredBackdrop?.file }
+            $0.imageBackground = name
+        }
+    }
+
+    func removeImageBackground(bookID: UUID, pageID: UUID) {
+        guard let book = notebook(bookID), let page = book.pages.first(where: { $0.id == pageID }),
+              book.hasRemovableBackground(on: page) else { return }
+        editPage(bookID, pageID) {
+            if $0.imageBackground != nil { $0.imageBackground = nil }
+            else { $0.background = $0.geometry?.shredBackdrop?.file }
+        }
     }
 
     enum StoreError: LocalizedError {

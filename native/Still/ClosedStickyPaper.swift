@@ -106,9 +106,8 @@ struct ClosedStickyThumbnail: UIViewRepresentable {
 
     final class Thumbnail: UIView {
         let imageView = UIImageView()
-        var page: NotePage?
-        var assets: URL?
-        var warm = true
+        var request: LibraryCoverRequest?
+        var load: Task<Void, Never>?
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -134,20 +133,21 @@ struct ClosedStickyThumbnail: UIViewRepresentable {
     }
 
     func updateUIView(_ view: Thumbnail, context: Context) {
-        var page = self.page
-        if page.stickyColor == nil { page.stickyColor = stock }
-        guard view.page != page || view.assets != assets || view.warm != warm else { return }
-        let size = page.canvas.size
-        let scale = min(300 / max(size.width, size.height), 1)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let thumbnail = CGSize(width: size.width * scale, height: size.height * scale)
-        view.imageView.image = UIGraphicsImageRenderer(size: thumbnail, format: format).image { renderer in
-            renderer.cgContext.scaleBy(x: scale, y: scale)
-            PageRenderer.draw(page: page, assets: assets, in: renderer.cgContext, warm: warm)
+        let request = LibraryCoverRequest(stickyPage: page, stock: stock, assets: assets, warm: warm)
+        guard request != view.request else { return }
+        view.load?.cancel()
+        view.imageView.image = nil
+        view.request = request
+        view.load = Task(priority: .utility) { @MainActor [weak view] in
+            let image = await LibraryCoverThumbnailRenderer.shared.image(for: request)
+            guard !Task.isCancelled, let view, view.request == request else { return }
+            view.imageView.image = image
         }
-        view.page = page
-        view.assets = assets
-        view.warm = warm
+    }
+
+    static func dismantleUIView(_ view: Thumbnail, coordinator: ()) {
+        view.load?.cancel()
+        view.request = nil
+        view.imageView.image = nil
     }
 }

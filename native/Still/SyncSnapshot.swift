@@ -109,7 +109,7 @@ enum SyncSnapshot {
         try validateAssets(assets)
         let library = try NotebookStore.validatedBackupLibrary(PortableBackup(library: manifest.library, assets: assets))
         for page in library.notebooks.flatMap(\.pages).flatMap(\.archivePages) {
-            if let name = page.background {
+            for name in page.rasterAssets {
                 guard let bytes = assets[name], UIImage(data: bytes) != nil else { throw Failure.invalid }
             }
         }

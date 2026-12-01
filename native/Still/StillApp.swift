@@ -5,11 +5,16 @@ import LocalAuthentication
     @StateObject private var store: NotebookStore
     @Environment(\.scenePhase) private var phase
     @State private var unlocked = false
+    @State private var authentication: LAContext?
+    @State private var attemptedAutomaticUnlock = false
     @State private var privacyCover = false
     init() {
         #if DEBUG && targetEnvironment(simulator)
         if let run = FocusedNotebookFixture.runID {
-            _store = StateObject(wrappedValue: FocusedNotebookFixture.store(for: run))
+            let fixture = FocusedNotebookFixture.store(for: run)
+            if FocusedNotebookFixture.launchPosture != nil {
+                _store = StateObject(wrappedValue: NotebookStore(root: fixture.root, seed: false, deferLoading: true))
+            } else { _store = StateObject(wrappedValue: fixture) }
             return
         }
         if let root = FocusedReaderFixture.root {
@@ -17,16 +22,16 @@ import LocalAuthentication
             return
         }
         #endif
-        _store = StateObject(wrappedValue: NotebookStore())
+        _store = StateObject(wrappedValue: NotebookStore(deferLoading: true))
     }
     @ViewBuilder private var startView: some View {
         #if DEBUG && targetEnvironment(simulator)
         if let run = FocusedNotebookFixture.runID {
             Group {
-                if FocusedNotebookFixture.closedCover {
+                if FocusedNotebookFixture.launchPosture != nil || FocusedNotebookFixture.shredderLibrary {
+                    NotebookLaunchRoot(store: store)
+                } else if FocusedNotebookFixture.closedCover {
                     FocusedClosedCover(store: store)
-                } else if FocusedNotebookFixture.shredderLibrary {
-                    LibraryView(store: store)
                 } else {
                     LinkedNotebookView(store: store, bookID: run, pageID: nil, reading: false)
                 }
@@ -35,10 +40,10 @@ import LocalAuthentication
         } else if let root = FocusedReaderFixture.root {
             FocusedReaderFixture(root: root)
         } else {
-            LibraryView(store: store)
+            NotebookLaunchRoot(store: store)
         }
         #else
-        LibraryView(store: store)
+        NotebookLaunchRoot(store: store)
         #endif
     }
     var body: some Scene {
@@ -57,13 +62,26 @@ import LocalAuthentication
             }
             .tint(Palette.accent)
             .preferredColorScheme(.light)
+            .task { await store.loadForLaunch() }
+            .onChange(of: !store.isLoading && phase == .active && store.library.preferences.appLock && !unlocked,
+                      initial: true) { _, requiresUnlock in
+                if requiresUnlock && !attemptedAutomaticUnlock {
+                    attemptedAutomaticUnlock = true
+                    authenticate()
+                }
+            }
             .onChange(of: phase) { _, value in
                 privacyCover = value != .active
-                if value == .background { store.saveNow(); unlocked = false }
-                if value == .active && store.library.preferences.appLock && !unlocked { authenticate() }
+                if value == .background {
+                    authentication?.invalidate()
+                    authentication = nil
+                    attemptedAutomaticUnlock = false
+                    store.saveNow()
+                    unlocked = false
+                }
             }
             .onChange(of: store.library.preferences.appLock) { _, enabled in
-                if enabled { unlocked = false; authenticate() }
+                if enabled { unlocked = false } else { attemptedAutomaticUnlock = false }
             }
             .alert("Library", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
                 Button("OK") { store.error = nil }
@@ -71,9 +89,84 @@ import LocalAuthentication
         }
     }
     private func authenticate() {
+        guard authentication == nil else { return }
         let context = LAContext()
+        authentication = context
         context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Open your private notebooks") { success, _ in
-            DispatchQueue.main.async { unlocked = success }
+            DispatchQueue.main.async {
+                guard authentication === context else { return }
+                authentication = nil
+                unlocked = success
+            }
+        }
+    }
+}
+
+/// Decide the initial surface as soon as both the saved library and first posture are available.
+/// Later folds belong to the visible library or editor, which can defer navigation during writing.
+private struct NotebookLaunchRoot: View {
+    private enum Surface { case waiting, library, cover }
+    @ObservedObject var store: NotebookStore
+    @Environment(\.automaticCaptureAllowed) private var allowed
+    @State private var surface: Surface = .waiting
+    @State private var posture: NotebookFoldIntent.Status?
+    @State private var postureDeadlinePassed = false
+    @State private var pendingBookFiles: [URL] = []
+
+    var body: some View {
+        Group {
+            switch surface {
+            case .waiting:
+                Palette.desk.ignoresSafeArea()
+            case .library:
+                LibraryView(store: store, pendingBookFiles: $pendingBookFiles, initialPosture: posture)
+            case .cover:
+                ClosedStickyStack(store: store, closeToLibrary: { surface = .library })
+                    .modifier(NotebookRainScope(open: true))
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("launch-closed-cover")
+            }
+        }
+        .modifier(NotebookHingeObserver { status, _ in
+            if posture != status && (status != .unavailable || posture == nil) { posture = status }
+            resolveSurface()
+        })
+        .task {
+            // A phone with no hinge may never send a change. Run this grace period
+            // concurrently with disk loading. A real posture takes effect immediately.
+            if #available(iOS 27.1, *) {
+                do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            }
+            postureDeadlinePassed = true
+            resolveSurface()
+        }
+        .onChange(of: store.isLoading) { _, _ in resolveSurface() }
+        .onChange(of: allowed) { _, _ in resolveSurface() }
+        .onOpenURL { url in
+            guard BookFormat.accepts(url), !pendingBookFiles.contains(url) else { return }
+            pendingBookFiles.append(url)
+            resolveSurface()
+        }
+    }
+
+    private func resolveSurface() {
+        guard allowed, !store.isLoading else { return }
+        if !pendingBookFiles.isEmpty {
+            if surface == .cover { store.flushNavigationEdits() }
+            if surface != .library { surface = .library }
+            return
+        }
+        guard surface == .waiting else { return }
+        if posture == .closed, store.error == nil {
+            do {
+                _ = try store.resumeClosedCapture()
+                surface = .cover
+            } catch {
+                store.error = error.localizedDescription
+                surface = .library
+            }
+        } else if (posture != nil && posture != .unavailable) || postureDeadlinePassed {
+            surface = .library
         }
     }
 }

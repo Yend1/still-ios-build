@@ -24,7 +24,7 @@ extension NotePage {
 
 enum ShredderPage {
     /// Crop the current live page, so writing added after withdrawing a sheet survives the next cut.
-    @MainActor static func remnant(_ page: NotePage, newHeight: Double, assets: URL, warm: Bool, created: inout [URL]) throws -> NotePage {
+    static func remnant(_ page: NotePage, newHeight: Double, assets: URL, warm: Bool, created: inout [URL]) throws -> NotePage {
         let oldHeight = page.canvas.height
         let height = min(oldHeight, max(1, newHeight))
         var result = page
@@ -33,6 +33,16 @@ enum ShredderPage {
         let isFoundation: (InkLayer) -> Bool = { flattenUnderText && $0.belowText == true }
         let cleanBacking = page.quickNotes?.isEmpty != false && !hasText && page.pdf == nil &&
             page.referenceArtwork == nil && !page.layers.contains(where: isFoundation)
+        func writeBackdrop(_ image: UIImage) throws -> String {
+            guard let data = image.pngData() else { throw ShredError.sourceUnavailable }
+            let file = "shred-paper-" + UUID().uuidString + ".png"
+            let url = assets.appendingPathComponent(file)
+            try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            created.append(url)
+            return file
+        }
+        var foundation = page
+        foundation.layers = page.layers.filter(isFoundation)
         let backdrop: ShredBackdrop
         if cleanBacking, let existing = page.geometry?.shredBackdrop, existing.file == page.background {
             backdrop = existing
@@ -41,15 +51,22 @@ enum ShredderPage {
                 guard URL(fileURLWithPath: name).lastPathComponent == name, !name.contains("\\"),
                       FileManager.default.fileExists(atPath: assets.appendingPathComponent(name).path) else { throw ShredError.sourceUnavailable }
             }
-            var foundation = page
-            foundation.layers = page.layers.filter(isFoundation)
-            let image = PageRenderer.image(page: foundation, assets: assets, warm: warm, scale: 2)
-            guard let data = image.pngData() else { throw ShredError.sourceUnavailable }
-            let file = "shred-paper-" + UUID().uuidString + ".png"
-            let url = assets.appendingPathComponent(file)
-            try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            created.append(url)
-            backdrop = ShredBackdrop(file: file, height: oldHeight)
+            var original = foundation
+            original.imageBackground = nil
+            let image = PageRenderer.image(page: original, assets: assets, warm: warm, scale: 2)
+            backdrop = ShredBackdrop(file: try writeBackdrop(image), height: oldHeight)
+        }
+        if let photo = page.imageBackground {
+            guard UIImage(contentsOfFile: assets.appendingPathComponent(photo).path) != nil else { throw ShredError.sourceUnavailable }
+            // The remaining photo keeps its original scale and alignment. It can
+            // still be removed to reveal the same cropped paper and original marks.
+            let size = CGSize(width: page.canvas.width, height: height)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = InkRasterResolution.scale(for: size, requested: 2)
+            let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                PageRenderer.draw(page: foundation, assets: assets, in: context.cgContext, warm: warm)
+            }
+            result.imageBackground = try writeBackdrop(image)
         }
         result.geometry = PageGeometry(width: page.canvas.width, height: height, shredBackdrop: backdrop)
         result.background = backdrop.file

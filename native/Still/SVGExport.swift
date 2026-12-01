@@ -28,7 +28,7 @@ enum SVGExport {
     static func string(page: NotePage, assets: URL, warm: Bool, includePaper: Bool = true) throws -> String {
         try page.validateQuickNotes()
         for pdf in page.pdfReferences where NotebookPDF.page(pdf, assets: assets) == nil { throw Failure.missingSource }
-        if let background = page.background, UIImage(contentsOfFile: assets.appendingPathComponent(background).path) == nil { throw Failure.missingSource }
+        for name in page.rasterAssets where UIImage(contentsOfFile: assets.appendingPathComponent(name).path) == nil { throw Failure.missingSource }
         if page.geometry?.shredBackdrop != nil {
             // Never hand an external SVG viewer the path or masks of the severed part.
             guard let pixels = PageRenderer.image(page: page, assets: assets, warm: warm, drawBackground: includePaper).pngData() else { throw Failure.background }

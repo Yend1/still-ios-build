@@ -825,7 +825,7 @@ struct NotebookPageView: View {
             page.geometry = measuredPaper
             page.sizing = .device
         }
-        return page
+        return page.displayedPaper
     }
     private func upperInk(_ layer: InkLayer, page: NotePage) -> some View {
         Canvas { context, _ in

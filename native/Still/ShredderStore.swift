@@ -172,6 +172,7 @@ extension NotebookStore {
     }
 
     func markForShredding(bookID: UUID, pageID: UUID? = nil) throws {
+        try requireWritableLibrary()
         guard !NotebookPIN.isLocked(bookID), let book = notebook(bookID), book.deletedAt == nil, !book.pages.isEmpty else { throw ShredError.sourceUnavailable }
         guard !isMarkedForShredding(bookID: bookID, pageID: pageID) else { return }
         var ledger = library.shredder ?? ShredderLedger()
@@ -190,74 +191,93 @@ extension NotebookStore {
             }
             ledger.marks.append(.init(bookID: bookID, pageID: page.id, number: index + 1, bundleID: batch))
         }
-        var candidate = library; candidate.shredder = ledger
-        try commitShredderLibrary(candidate)
+        library.shredder = ledger
+        scheduleSave(immediately: true)
     }
 
     func unmarkForShredding(bookID: UUID, pageID: UUID? = nil) throws {
+        try requireWritableLibrary()
         guard !NotebookPIN.isLocked(bookID), var ledger = library.shredder else { return }
         let previous = ledger.marks.count
         ledger.marks.removeAll { $0.bookID == bookID && (pageID == nil || pageID == $0.pageID) }
         guard ledger.marks.count != previous else { return }
-        var candidate = library; candidate.shredder = ledger
-        try commitShredderLibrary(candidate)
+        library.shredder = ledger
+        scheduleSave(immediately: true)
+    }
+
+    func nextShredderCut(bookID: UUID, pageID: UUID, to fraction: Double) throws -> ShredderCut? {
+        try requireWritableLibrary()
+        guard fraction.isFinite, (0...1).contains(fraction) else { throw ShredError.invalidFraction }
+        guard !NotebookPIN.isLocked(bookID), let bookIndex = library.notebooks.firstIndex(where: { $0.id == bookID }),
+              let ledger = library.shredder else { throw ShredError.sourceUnavailable }
+        let before = library.notebooks[bookIndex]
+        let prior = ledger.records.first { $0.bookID == bookID && $0.original.id == pageID }
+        if let prior, prior.fraction >= fraction { return nil }
+        guard before.deletedAt == nil, let i = before.pages.firstIndex(where: { $0.id == pageID }) else { throw ShredError.sourceUnavailable }
+        guard let mark = ledger.marks.first(where: { $0.bookID == bookID && $0.pageID == pageID }) else { throw ShredError.notMarked }
+        guard fraction > 0 else { return nil }
+        return ShredderCut(mark: mark, page: before.pages[i], prior: prior, fraction: fraction,
+                           assets: assets, warm: library.preferences.warmPaper)
     }
 
     func advanceShredding(bookID: UUID, pageID: UUID, to fraction: Double) throws {
-        guard fraction.isFinite, (0...1).contains(fraction) else { throw ShredError.invalidFraction }
+        guard let cut = try nextShredderCut(bookID: bookID, pageID: pageID, to: fraction) else { return }
+        try commitShredderCut(cut.prepare(), synchronously: true)
+    }
+
+    /// A worker result can arrive after a stop, a lock, or another editor's
+    /// change. Only publish it over the same live page and starting cut.
+    func commitShredderCut(_ prepared: ShredderCut.Result, synchronously: Bool) throws {
+        var committed = false
+        defer { if !committed { prepared.discard() } }
+        try requireWritableLibrary()
+        let cut = prepared.cut, mark = cut.mark
+        let bookID = mark.bookID, pageID = mark.pageID, fraction = cut.fraction, page = cut.page
         guard !NotebookPIN.isLocked(bookID), let bookIndex = library.notebooks.firstIndex(where: { $0.id == bookID }),
               var ledger = library.shredder else { throw ShredError.sourceUnavailable }
         let before = library.notebooks[bookIndex]
         let past = ledger.records.firstIndex { $0.bookID == bookID && $0.original.id == pageID }
-        if let past, ledger.records[past].fraction >= fraction { return }
-        guard before.deletedAt == nil, let i = before.pages.firstIndex(where: { $0.id == pageID }) else { throw ShredError.sourceUnavailable }
-        guard let mark = ledger.marks.first(where: { $0.bookID == bookID && $0.pageID == pageID }) else { throw ShredError.notMarked }
-        guard fraction > 0 else { return }
-        let page = before.pages[i]
-        if past == nil || fraction == 1 {
-            try PageRenderer.validateAssets(page: page, assets: assets)
-            if let past { try PageRenderer.validateAssets(page: ledger.records[past].original, assets: assets) }
-        }
-        var record = past.map { ledger.records[$0] } ?? .init(bookID: bookID, original: page, pageNumber: mark.number, bundleID: mark.bundleID)
+        guard before.deletedAt == nil, let i = before.pages.firstIndex(where: { $0.id == pageID }),
+              ledger.marks.contains(mark), before.pages[i] == page,
+              past.map({ ledger.records[$0] }) == cut.prior else { throw ShredError.sourceUnavailable }
+        var record = cut.prior ?? .init(bookID: bookID, original: page, pageNumber: mark.number, bundleID: mark.bundleID)
         record.bundleID = mark.bundleID
         if let revision = record.expectedInkRevision, revision != page.inkRevision || !page.text.isEmpty || !(page.quickNotes ?? []).isEmpty {
             record.lastAnnotatedRemnant = page
         }
         var candidate = library
         var book = before
-        var created: [URL] = []
         let now = Date()
-        do {
-            if fraction < 1 {
-                let remaining = try ShredderPage.remnant(page, newHeight: record.original.canvas.height * (1 - fraction),
-                                                         assets: assets, warm: library.preferences.warmPaper, created: &created)
-                book.pages[i] = remaining
-                record.expectedInkRevision = remaining.inkRevision
-            } else {
-                ledger.marks.removeAll { $0.bookID == bookID && $0.pageID == pageID }
-                if book.pages.count > 1 {
-                    _ = book.removePage(at: i)
-                } else if let batch = mark.bundleID {
-                    // Keep a usable complete book in ordinary Trash as well as the individual retained sources.
-                    let others = ledger.records.filter { $0.bookID == bookID && $0.bundleID == batch && $0.fraction == 1 }
-                    book.pages = (others + [record]).sorted { $0.pageNumber < $1.pageNumber }.map(\.original)
-                    book.lastPage = 0; book.deletedAt = now; record.trashedAt = now
-                    for index in ledger.records.indices where ledger.records[index].bookID == bookID {
-                        ledger.records[index].trashedAt = now
-                    }
-                } else {
-                    book.pages = [.devicePaper(page.paper)]; book.lastPage = 0; book.outline = nil
+        if let remaining = prepared.remnant {
+            book.pages[i] = remaining
+            record.expectedInkRevision = remaining.inkRevision
+        } else {
+            ledger.marks.removeAll { $0.bookID == bookID && $0.pageID == pageID }
+            if book.pages.count > 1 {
+                _ = book.removePage(at: i)
+            } else if let batch = mark.bundleID {
+                // Keep a usable complete book in ordinary Trash as well as the individual retained sources.
+                let others = ledger.records.filter { $0.bookID == bookID && $0.bundleID == batch && $0.fraction == 1 }
+                book.pages = (others + [record]).sorted { $0.pageNumber < $1.pageNumber }.map(\.original)
+                book.lastPage = 0; book.deletedAt = now; record.trashedAt = now
+                for index in ledger.records.indices where ledger.records[index].bookID == bookID {
+                    ledger.records[index].trashedAt = now
                 }
+            } else {
+                book.pages = [.devicePaper(page.paper)]; book.lastPage = 0; book.outline = nil
             }
-            record.revision += 1; record.fraction = fraction
-            if let past { ledger.records[past] = record } else { ledger.records.append(record) }
-            book.modifiedAt = now
-            candidate.notebooks[bookIndex] = book; candidate.shredder = ledger
-            try commitShredderLibrary(candidate)
-        } catch {
-            for url in created { try? FileManager.default.removeItem(at: url) }
-            throw error
         }
+        record.revision += 1; record.fraction = fraction
+        if let past { ledger.records[past] = record } else { ledger.records.append(record) }
+        book.modifiedAt = now
+        candidate.notebooks[bookIndex] = book; candidate.shredder = ledger
+        if synchronously {
+            try commitShredderLibrary(candidate)
+        } else {
+            library = candidate
+            scheduleSave(immediately: true)
+        }
+        committed = true
     }
 
     /// Restore in place after complete removal. A live partial receives its original alongside it.

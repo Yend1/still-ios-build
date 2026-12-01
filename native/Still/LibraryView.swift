@@ -54,7 +54,7 @@ struct LibraryView: View {
     @State private var showSettings = false
     @State private var showBooks = false
     @State private var showShredder = false
-    @State private var pendingBookFiles: [URL] = []
+    @Binding var pendingBookFiles: [URL]
     @State private var importing = false
     @State private var importingLibrary = false
     @State private var libraryRequest: RemarkableLibraryRequest?
@@ -74,27 +74,37 @@ struct LibraryView: View {
     @State private var choosingRecoveryFiles = false
     @State private var showingRecoveryFiles = false
     @State private var recoveryFiles: [URL] = []
+    @Environment(\.scenePhase) private var scenePhase
+
+    init(store: NotebookStore, pendingBookFiles: Binding<[URL]>, initialPosture: NotebookFoldIntent.Status? = nil) {
+        self.store = store
+        _pendingBookFiles = pendingBookFiles
+        var flow = ClosedCaptureFlow(returnsWhenOpened: false)
+        if let initialPosture { flow.receive(initialPosture); flow.finish() }
+        _captureFlow = State(initialValue: flow)
+    }
+    private let thumbnailRenderer = LibraryCoverThumbnailRenderer.shared
+    @State private var fileSizes: [UUID: Int] = [:]
 
 
-    private var books: [Notebook] {
+    private func visibleBooks(locked: Set<UUID>?) -> [Notebook] {
         guard opened == nil else { return [] }
         let filtered = store.library.notebooks.filter { note in
             guard section.includes(note, in: store.library, searching: !search.isEmpty) else { return false }
-            if !search.isEmpty && NotebookPIN.isLocked(note.id) {
+            if search.isEmpty { return true }
+            if locked?.contains(note.id) != false {
                 return note.title.localizedCaseInsensitiveContains(search)
             }
             return NotebookSearch.matches(note, query: search)
         }
-        let sizes: [UUID: Int] = sort == .size
-            ? Dictionary(uniqueKeysWithValues: filtered.map { ($0.id, notebookByteCount($0)) }) : [:]
         return filtered.sorted { first, second in
             switch sort {
             case .modified where first.modifiedAt != second.modifiedAt: return first.modifiedAt > second.modifiedAt
             case .opened where first.lastOpenedAt != second.lastOpenedAt:
                 return (first.lastOpenedAt ?? .distantPast) > (second.lastOpenedAt ?? .distantPast)
             case .created where first.createdAt != second.createdAt: return first.createdAt > second.createdAt
-            case .size where sizes[first.id] != sizes[second.id]:
-                return sizes[first.id, default: 0] > sizes[second.id, default: 0]
+            case .size where fileSizes[first.id] != fileSizes[second.id]:
+                return fileSizes[first.id, default: 0] > fileSizes[second.id, default: 0]
             case .pages where first.pages.count != second.pages.count: return first.pages.count > second.pages.count
             default: break
             }
@@ -102,15 +112,6 @@ struct LibraryView: View {
             if order == .orderedSame { return first.id.uuidString < second.id.uuidString }
             return sort == .descending ? order == .orderedDescending : order == .orderedAscending
         }
-    }
-
-    private func notebookByteCount(_ book: Notebook) -> Int {
-        let names = Set(book.pages.flatMap(\.assetNames) + [book.sourceArchive].compactMap { $0 })
-        let assetBytes = names.reduce(0) { bytes, name in
-            let url = store.assets.appendingPathComponent(name)
-            return bytes + ((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-        }
-        return assetBytes + ((try? JSONEncoder().encode(book).count) ?? 0)
     }
 
     private var captureBusy: Bool {
@@ -131,18 +132,21 @@ struct LibraryView: View {
     }
     private var currentFolderID: UUID? { if case .folders(let id) = section { return id }; return nil }
     private var browsingFolders: Bool { if case .folders = section { return true }; return false }
-    private var notebookCountCaption: String {
+    private func notebookCountCaption(_ count: Int) -> String {
         let title = browsingFolders && search.isEmpty
             ? (currentFolderID == nil ? "Unfiled" : "In this folder")
             : section.title(in: store.library)
-        return "\(title) · \(books.count)"
+        return "\(title) · \(count)"
     }
     private var childFolders: [NotebookFolder] { browsingFolders ? store.library.childFolders(of: currentFolderID) : [] }
     private var collections: [LibraryCollection] {
         [.all, .favorites, .quickNotes, .folders(nil)] + Array(Set(store.library.notebooks.flatMap(\.tags))).sorted().map { .tag($0) } + [.trash]
     }
     var body: some View {
-        let found = NotebookSearch.pages(in: search.isEmpty || opened != nil ? [] : books.filter { !NotebookPIN.isLocked($0.id) }, query: search, limit: 20)
+        let locked = scenePhase == .active && opened == nil ? NotebookPIN.lockedNotebookIDs() : nil
+        let books = visibleBooks(locked: locked)
+        let found = NotebookSearch.pages(in: search.isEmpty ? [] : books.filter { locked?.contains($0.id) == false }, query: search, limit: 20)
+        let sizeInputs = sort == .size && opened == nil ? store.library.notebooks : []
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
@@ -201,7 +205,7 @@ struct LibraryView: View {
                     }
                     if browsingFolders { folderNavigation }
                     HStack {
-                        Text(notebookCountCaption).font(.caption).foregroundStyle(Palette.muted)
+                        Text(notebookCountCaption(books.count)).font(.caption).foregroundStyle(Palette.muted)
                         Spacer()
                         Button { showsLibraryOptions = true } label: {
                             Label("Sort by", systemImage: "arrow.up.arrow.down")
@@ -258,10 +262,10 @@ struct LibraryView: View {
                         ForEach(books) { book in
                             Button { if book.deletedAt == nil { openedPageID = nil; openedForReading = false; opened = book.id } } label: {
                                 if layout == .list {
-                                    HStack(spacing: 16) { LibraryCoverView(book: book, assets: store.assets).frame(width: 56, height: 76); VStack(alignment: .leading) { Text(book.title).font(.system(size: 19, design: .serif)); Text(pageCaption(book)).font(.caption).foregroundStyle(Palette.muted) }; Spacer(); if book.favorite { Image(systemName: "star.fill").font(.caption).foregroundStyle(Palette.accent) } }
+                                    HStack(spacing: 16) { LibraryCoverView(book: book, assets: store.assets, locked: locked?.contains(book.id) != false, renderer: thumbnailRenderer).frame(width: 56, height: 76); VStack(alignment: .leading) { Text(book.title).font(.system(size: 19, design: .serif)); Text(pageCaption(book)).font(.caption).foregroundStyle(Palette.muted) }; Spacer(); if book.favorite { Image(systemName: "star.fill").font(.caption).foregroundStyle(Palette.accent) } }
                                 } else {
                                     VStack(alignment: .leading, spacing: 13) {
-                                        LibraryCoverView(book: book, assets: store.assets).aspectRatio(0.72, contentMode: .fit)
+                                        LibraryCoverView(book: book, assets: store.assets, locked: locked?.contains(book.id) != false, renderer: thumbnailRenderer).aspectRatio(0.72, contentMode: .fit)
                                         Text(book.title).font(.system(size: 17, design: .serif)).lineLimit(1)
                                         HStack { Text(pageCaption(book)); Spacer(); if book.favorite { Image(systemName: "star.fill") } }.font(.system(size: 10)).foregroundStyle(Palette.muted)
                                     }
@@ -271,15 +275,15 @@ struct LibraryView: View {
                                     Button("Restore", systemImage: "arrow.uturn.backward") { store.edit(book.id) { $0.deletedAt = nil } }
                                 } else {
                                     Button(book.favorite ? "Remove favorite" : "Favorite", systemImage: "star") { store.edit(book.id) { $0.favorite.toggle() } }
-                                    if !NotebookPIN.isLocked(book.id) {
-                                        Button("Duplicate", systemImage: "doc.on.doc") { store.duplicate(book.id) }
+                                    if locked?.contains(book.id) == false {
+                                        Button("Duplicate", systemImage: "doc.on.doc") { if !NotebookPIN.isLocked(book.id) { store.duplicate(book.id) } }
                                     }
                                     Menu("Move to folder") {
                                         Button("No folder") { store.moveNotebook(book.id, to: nil) }
                                         ForEach(store.library.orderedFolders) { folder in Button(store.library.folderLabel(folder.id)) { store.moveNotebook(book.id, to: folder.id) } }
                                     }
-                                    if !NotebookPIN.isLocked(book.id) {
-                                        Button("Export PDF", systemImage: "square.and.arrow.up") { export(book) }
+                                    if locked?.contains(book.id) == false {
+                                        Button("Export PDF", systemImage: "square.and.arrow.up") { if !NotebookPIN.isLocked(book.id) { export(book) } }
                                         ShredMarkButton(store: store, bookID: book.id)
                                     }
                                     Button("Move to trash", systemImage: "trash", role: .destructive) { store.edit(book.id) { $0.deletedAt = Date() } }
@@ -396,6 +400,14 @@ struct LibraryView: View {
                 Button("Done") { importedLibraryCount = nil }
             } message: { Text("Added \(importedLibraryCount ?? 0) notebooks with their folder structure. Original files and library records are included in your Still backup.") }
         }
+        .task(id: sizeInputs) {
+            guard !sizeInputs.isEmpty else { return }
+            let sizes = await LibraryFileSizes.measure(sizeInputs, assets: store.assets)
+            if !Task.isCancelled { fileSizes = sizes }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { Task { await thumbnailRenderer.clear() } }
+        }
         .fileImporter(isPresented: $choosingRecoveryFiles, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
             do {
                 let files = try result.get()
@@ -415,10 +427,6 @@ struct LibraryView: View {
             else { openAutomaticCapture() }
         }
         .onChange(of: automaticCaptureAllowed) { _, _ in openAutomaticCapture() }
-        .onOpenURL { url in
-            guard BookFormat.accepts(url), !pendingBookFiles.contains(url) else { return }
-            pendingBookFiles.append(url)
-        }
         .onChange(of: canShowPendingBooks, initial: true) { _, ready in
             if ready { showBooks = true }
         }
@@ -484,21 +492,17 @@ struct LibraryView: View {
 struct LibraryCoverView: View {
     let book: Notebook
     let assets: URL
+    let locked: Bool
+    let renderer: LibraryCoverThumbnailRenderer
 
     var body: some View {
         let index = book.coverPageIndex
-        if NotebookPIN.isLocked(book.id) {
+        if locked {
             RoundedRectangle(cornerRadius: 5).fill(Palette.paper)
                 .overlay { Image(systemName: "lock").foregroundStyle(Palette.muted) }
                 .accessibilityLabel("Locked notebook")
         } else if book.pages.indices.contains(index) {
-            let page = book.pages[index]
-            GeometryReader { geometry in
-                let scale = page.canvas.fitScale(in: geometry.size) * 2
-                Image(uiImage: PageRenderer.image(page: page, assets: assets, scale: max(0.05, scale)))
-                    .resizable().scaledToFit()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            LibraryPageThumbnail(bookID: book.id, page: book.pages[index], assets: assets, renderer: renderer)
             .background(Palette.paper)
             .clipShape(RoundedRectangle(cornerRadius: 5))
             .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(Palette.ink.opacity(0.16)) }

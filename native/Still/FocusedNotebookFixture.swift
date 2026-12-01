@@ -5,6 +5,7 @@ import SwiftUI
 enum FocusedNotebookFixture {
     static let closedCover = ProcessInfo.processInfo.arguments.contains("--focused-closed-sticky-tests")
     static let shredderLibrary = ProcessInfo.processInfo.arguments.contains("--focused-shredder-tests")
+    static let launchPosture = ProcessInfo.processInfo.environment["STILL_FOCUSED_LAUNCH_POSTURE"]
     static let runID: UUID? = {
         let process = ProcessInfo.processInfo
         guard closedCover || shredderLibrary || process.arguments.contains("--focused-notebook-tests"),
@@ -17,22 +18,70 @@ enum FocusedNotebookFixture {
             .appendingPathComponent("StillFocusedTests", isDirectory: true)
             .appendingPathComponent(runID.uuidString, isDirectory: true)
         let store = NotebookStore(root: directory, seed: false)
-        if closedCover {
+        if shredderLibrary && ProcessInfo.processInfo.arguments.contains("--populated-notebook-library") {
+            if store.notebook(runID) == nil { seedPopulatedLibrary(store, firstID: runID) }
+            return store
+        }
+        if closedCover || launchPosture == "closed" {
             if store.notebook(runID) == nil { seedStickyNotes(store, activeID: runID) }
             return store
         }
         if store.notebook(runID) == nil {
             var firstPage = NotePage.devicePaper(.ruled)
             if shredderLibrary { firstPage.text = "Weekend list\nPick up envelopes\nReturn library books" }
+            let backgroundTest = ProcessInfo.processInfo.arguments.contains("--focused-image-background")
+            if backgroundTest {
+                firstPage.geometry = .legacy
+                var mark = BallpointStroke(width: 24, color: .red, startTime: 0)
+                for (i, point) in [CGPoint(x: 220, y: 480), CGPoint(x: 310, y: 555), CGPoint(x: 470, y: 355)].enumerated() {
+                    mark.append(at: point, time: Double(i) / 8, pressure: 0.6, azimuth: 0, altitude: .pi / 2)
+                }
+                if let stroke = mark.stroke() { firstPage.layers[0].setDrawing(PKDrawing(strokes: [stroke])) }
+            }
             let source = Notebook(id: runID, title: "Index", pages: [firstPage, .devicePaper(.ruled)])
             var projectPage = NotePage.devicePaper(.ruled)
             if shredderLibrary { projectPage.text = "Garden plan\nMeasure the beds\nOrder seeds" }
             let target = Notebook(title: "Project notes", lastPage: 1,
                                   pages: [projectPage, .devicePaper(.ruled), .devicePaper(.ruled)])
             store.library = Library(notebooks: [source, target], folders: [], folderNodes: [])
+            if backgroundTest {
+                let size = CGSize(width: 60, height: 80)
+                let image = UIGraphicsImageRenderer(size: size).image { context in
+                    UIColor(red: 0.14, green: 0.39, blue: 0.93, alpha: 1).setFill()
+                    context.fill(CGRect(origin: .zero, size: size))
+                }
+                do {
+                    let file = directory.appendingPathComponent("Test background.png")
+                    try image.pngData()?.write(to: file)
+                    try store.setImageBackground(file, bookID: runID, pageID: firstPage.id)
+                } catch { store.error = error.localizedDescription }
+            }
             store.saveNow()
         }
         return store
+    }
+
+    @MainActor private static func seedPopulatedLibrary(_ store: NotebookStore, firstID: UUID) {
+        let body = String(repeating: "Synthetic page text for library indexing and rendering. ", count: 96)
+        let date = Date(timeIntervalSince1970: 1_790_000_000)
+        let books = (1...128).map { number -> Notebook in
+            let title = String(format: "Bench notebook %03d", number)
+            let pages = (1...6).map { index -> NotePage in
+                var page = NotePage.devicePaper(.ruled)
+                page.geometry = .legacy
+                page.text = "\(title)\nSheet \(index)"
+                page.sourceText = body
+                let mark = ReferenceFineliner.Stroke(points: [CGPoint(x: 90, y: 240), CGPoint(x: 180 + number, y: 270 + index),
+                                                               CGPoint(x: 290, y: 220)], width: 6,
+                                                    color: .init(red: 0.1, green: 0.2, blue: 0.4))
+                page.layers = [InkLayer(fineliners: [mark])]
+                return page
+            }
+            return Notebook(id: number == 1 ? firstID : UUID(), title: title,
+                            modifiedAt: date.addingTimeInterval(-Double(number)), pages: pages)
+        }
+        store.library = Library(notebooks: books, folders: [], folderNodes: [])
+        _ = store.saveNow()
     }
 
     @MainActor private static func seedStickyNotes(_ store: NotebookStore, activeID: UUID) {

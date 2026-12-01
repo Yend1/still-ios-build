@@ -146,6 +146,12 @@ extension Library {
               version >= 20 || shredder == nil,
               deletedFolderIDs == nil || folderNodes != nil else { throw FolderError.invalid }
         let pages = notebooks.flatMap(\.pages).flatMap(\.archivePages)
+        if version < 21 {
+            let retained = shredder?.records.flatMap { [$0.original, $0.lastAnnotatedRemnant].compactMap { $0 } } ?? []
+            guard !pages.contains(where: { $0.imageBackground != nil }),
+                  !retained.flatMap(\.archivePages).contains(where: { $0.imageBackground != nil })
+            else { throw FolderError.invalid }
+        }
         if pages.contains(where: { !($0.pageLinks?.isEmpty ?? true) }) {
             guard version >= 19, Set(notebooks.map(\.id)).count == notebooks.count else { throw FolderError.invalid }
         }

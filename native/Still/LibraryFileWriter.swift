@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// Each library directory has one writer. Its serial queue owns the primary and
 /// recovery files, while the UI actor owns requests and immutable value snapshots.
@@ -34,8 +35,10 @@ final class LibraryFileWriter {
     private var recoveredFromPrevious = false
     private var revision: UInt64 = 0
     private var lastSavedRequest: UUID?
+    private var validatedPrimary: SHA256.Digest?
     @MainActor private var editGeneration: UInt64 = 0
     @MainActor private var pending: Request?
+    @MainActor private var submittedID: UUID?
 
     init(root: URL, queue: DispatchQueue = DispatchQueue(label: "Still.library-files", qos: .utility)) {
         self.queue = queue
@@ -43,7 +46,7 @@ final class LibraryFileWriter {
         previous = root.appendingPathComponent("library.previous.json")
     }
 
-    @MainActor func load(for session: Session) throws -> (LocalLibraryState, recovered: Bool)? {
+    @MainActor private func flushBeforeOpening() throws {
         // Opening while an edit is debouncing must see that edit. If the
         // worker just finished it, skip a duplicate recovery-file rotation.
         if let request = pending {
@@ -59,22 +62,50 @@ final class LibraryFileWriter {
             request.completion(result)
             try result.get()
         }
-        let loaded: (LocalLibraryState, Bool)? = try queue.sync {
-            session.revision = revision
-            recoveredFromPrevious = false
-            guard FileManager.default.fileExists(atPath: file.path) else { return nil }
-            do {
-                return (try LocalLibraryState.decode(Data(contentsOf: file)), false)
-            } catch LocalLibraryState.ReadError.unsupported {
-                throw LocalLibraryState.ReadError.unsupported
-            } catch {
-                let state = try LocalLibraryState.decode(Data(contentsOf: previous))
-                recoveredFromPrevious = true
-                return (state, true)
-            }
+    }
+
+    private func readFiles(for session: Session) throws -> (LocalLibraryState, recovered: Bool)? {
+        session.revision = revision
+        recoveredFromPrevious = false
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        do {
+            let data = try Data(contentsOf: file, options: .mappedIfSafe)
+            let state = try LocalLibraryState.decode(data)
+            validatedPrimary = SHA256.hash(data: data)
+            return (state, false)
+        } catch LocalLibraryState.ReadError.unsupported {
+            throw LocalLibraryState.ReadError.unsupported
+        } catch {
+            let state = try LocalLibraryState.decode(Data(contentsOf: previous))
+            recoveredFromPrevious = true
+            return (state, true)
         }
+    }
+
+    @MainActor func load(for session: Session) throws -> (LocalLibraryState, recovered: Bool)? {
+        try flushBeforeOpening()
+        let loaded = try queue.sync { try readFiles(for: session) }
         session.editGeneration = editGeneration
         return loaded
+    }
+
+    @MainActor func loadForLaunch(for session: Session) async throws -> (LocalLibraryState, recovered: Bool)? {
+        try flushBeforeOpening()
+        let generation = editGeneration
+        let loaded: (LocalLibraryState, recovered: Bool)? = try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                continuation.resume(with: Result { try self.readFiles(for: session) })
+            }
+        }
+        guard generation == editGeneration else { throw Failure.reopened }
+        session.editGeneration = generation
+        return loaded
+    }
+
+    @MainActor func canEdit(_ session: Session) -> Bool { session.editGeneration == editGeneration }
+
+    @MainActor func expeditePendingSave(for session: Session) {
+        if let request = pending, request.session === session { submit(request) }
     }
 
     @MainActor func schedule(_ state: LocalLibraryState, for session: Session, delay: TimeInterval = 0.35,
@@ -96,6 +127,8 @@ final class LibraryFileWriter {
     }
 
     @MainActor private func submit(_ request: Request) {
+        guard submittedID != request.id else { return }
+        submittedID = request.id
         let id = request.id, state = request.state, session = request.session, operation = request.operation
         operation.addExecutionBlock { [weak operation] in
             guard let operation, !operation.isCancelled else { return }
@@ -147,14 +180,17 @@ final class LibraryFileWriter {
         guard !cancelled() else { throw CancellationError() }
         var validPrevious: Data?
         if !recoveredFromPrevious && FileManager.default.fileExists(atPath: file.path) {
-            let old = try Data(contentsOf: file)
-            _ = try LocalLibraryState.decode(old)
+            let old = try Data(contentsOf: file, options: .mappedIfSafe)
+            // Keep recovery protection if another process changed the file. A byte-for-byte
+            // match to our validated primary doesn't need a second decode of every stroke.
+            if validatedPrimary != SHA256.hash(data: old) { _ = try LocalLibraryState.decode(old) }
             validPrevious = old
         }
         guard !cancelled() else { throw CancellationError() }
         let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
         try validPrevious?.write(to: previous, options: options)
         try data.write(to: file, options: options)
+        validatedPrimary = SHA256.hash(data: data)
         recoveredFromPrevious = false
         revision &+= 1
         session.revision = revision

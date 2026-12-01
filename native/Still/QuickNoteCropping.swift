@@ -100,7 +100,7 @@ extension NotebookStore {
         }
         if note.content.referenceArtwork != previous.content.referenceArtwork
             || note.content.originalTemplateVisible != previous.content.originalTemplateVisible
-            || note.content.pdf != previous.content.pdf || note.content.background != previous.content.background {
+            || note.content.pdf != previous.content.pdf || note.content.rasterAssets != previous.content.rasterAssets {
             required = note.content.canvas.rect
         }
         required = required.intersection(note.content.canvas.rect)

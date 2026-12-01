@@ -64,7 +64,8 @@ enum PageRenderer {
     static let size = PageGeometry.legacy.size
     static let rect = CGRect(origin: .zero, size: size)
 
-    static func image(page: NotePage, assets: URL, warm: Bool = true, ink: Bool = true, handwritingOnly: Bool = false, drawBackground: Bool = true, scale: CGFloat = 2) -> UIImage {
+    static func image(page sourcePage: NotePage, assets: URL, warm: Bool = true, ink: Bool = true, handwritingOnly: Bool = false, drawBackground: Bool = true, scale: CGFloat = 2) -> UIImage {
+        let page = sourcePage.displayedPaper
         let size = page.canvas.size
         let scale = InkRasterResolution.scale(for: size, requested: scale)
         let referenceKey = (page.referenceArtwork.map { "\($0.paper.file):\($0.paper.index):\($0.ink.file):\($0.ink.index):\($0.showsPaper):\($0.showsInk)" } ?? "") + ":template=\(page.originalTemplateVisible != false):sizing=\(page.sizing?.rawValue ?? "legacy")"
@@ -78,7 +79,8 @@ enum PageRenderer {
         return rendered
     }
 
-    static func draw(page: NotePage, assets: URL, in c: CGContext, warm: Bool, ink: Bool = true, handwritingOnly: Bool = false, drawBackground: Bool = true) {
+    static func draw(page sourcePage: NotePage, assets: URL, in c: CGContext, warm: Bool, ink: Bool = true, handwritingOnly: Bool = false, drawBackground: Bool = true) {
+        let page = sourcePage.displayedPaper
         let size = page.canvas.size, rect = page.canvas.rect
         c.saveGState(); defer { c.restoreGState() }
         c.clip(to: rect)
@@ -319,7 +321,7 @@ enum PageRenderer {
         for content in page.archivePages {
             for layer in content.layers { try layer.validateInk() }
             for pdf in content.pdfReferences where NotebookPDF.page(pdf, assets: assets) == nil { throw ExportError.missingSource }
-            if let name = content.background, UIImage(contentsOfFile: assets.appendingPathComponent(name).path) == nil { throw ExportError.missingSource }
+            for name in content.rasterAssets where UIImage(contentsOfFile: assets.appendingPathComponent(name).path) == nil { throw ExportError.missingSource }
         }
     }
 
@@ -394,7 +396,7 @@ enum PageRenderer {
                     draw(page: page, assets: assets, in: context.cgContext, warm: warm)
                 }
                 context.cgContext.restoreGState()
-                for link in page.links ?? [] {
+                for link in page.displayedPaper.links ?? [] {
                     guard link.x.isFinite, link.y.isFinite, link.width.isFinite, link.height.isFinite,
                           link.width > 0, link.height > 0 else { continue }
                     // UIKit's PDF navigation APIs take bottom-left PDF space.
