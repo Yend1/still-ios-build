@@ -410,6 +410,7 @@ struct LibraryView: View {
         .onChange(of: canShowPendingBooks, initial: true) { _, ready in
             if ready { showBooks = true }
         }
+        .modifier(NotebookRainScope(open: opened != nil))
     }
     private var folderNavigation: some View {
         let counts = store.library.activeNotebookCountsByFolder

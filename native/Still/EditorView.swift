@@ -90,7 +90,7 @@ enum NotebookToolbarTool: Equatable {
     @State private var placedNoteTarget: PlacedNoteTarget?
     @State private var editingStickyLayer: PlacedNoteTarget?
     @State private var deletingStickyLayer: PlacedNoteTarget?
-    enum Panel: String, Identifiable { case tools, paper, layers, pages, text, details, contents, search, bookmarks, conversion, quickNotes, placeQuickNote, pageLinks; var id: String { rawValue } }
+    enum Panel: String, Identifiable { case tools, paper, layers, pages, text, details, contents, search, bookmarks, conversion, quickNotes, placeQuickNote, pageLinks, rain; var id: String { rawValue } }
     private var book: Notebook? { store.notebook(bookID) }
     private var page: NotePage? { guard let b = book, b.pages.indices.contains(index) else { return nil }; return b.pages[index] }
 
@@ -355,6 +355,8 @@ enum NotebookToolbarTool: Equatable {
 
     @ViewBuilder private func panelContent(_ item: Panel) -> some View {
         switch item {
+        case .rain:
+            NotebookRainSettings()
         case .pageLinks:
             if let page {
                 PageLinkPicker(store: store, sourceBookID: bookID, sourcePageID: page.id) { placement in
@@ -718,6 +720,8 @@ enum NotebookToolbarTool: Equatable {
                 Button("Add page", systemImage: "plus") { addPage() }.disabled(session.readOnly)
             }
             Section("Notebook") {
+                Button("Rain", systemImage: "cloud.rain") { panel = .rain }
+                    .accessibilityIdentifier("notebook-rain-settings")
                 Button("Page overview", systemImage: "square.grid.2x2") { panel = .pages }
                 if stickySlot == nil {
                     Button(spreadNavigation.isSpread ? "Show one page" : "Show two pages", systemImage: "book.pages") {
@@ -761,6 +765,7 @@ enum NotebookToolbarTool: Equatable {
     }
     private func panelTitle(_ panel: Panel) -> String {
         switch panel {
+        case .rain: return "Rain"
         case .tools: return "Pen settings"
         case .paper: return "Paper templates"
         case .layers: return "Layers"

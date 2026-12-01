@@ -6,7 +6,7 @@ on:
       task:
         description: Build the installer, run the simulator checks, or do both
         type: choice
-        options: [both, installer, tests, reader-tests, ink-update]
+        options: [both, installer, tests, reader-tests, ink-update, ink-tests]
         default: both
 permissions:
   contents: read
@@ -46,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(inputs.task == 'reader-tests' && '["reader"]' || inputs.task == 'ink-update' && '["notebook"]' || '["notebook","reader"]') }}
+        suite: ${{ fromJSON(inputs.task == 'reader-tests' && '["reader"]' || startsWith(inputs.task, 'ink-') && '["notebook"]' || '["notebook","reader"]') }}
     runs-on: xcode-27
     timeout-minutes: 40
     steps:
@@ -70,13 +70,11 @@ jobs:
           test_args=()
           if [[ "${{ matrix.suite }}" == reader ]]; then
             test_args+=(-only-testing:StillFocusedUITests/ReaderLandscapeJourneyTests)
-          elif [[ "${{ inputs.task }}" == ink-update ]]; then
+          elif [[ "${{ inputs.task }}" == ink-* ]]; then
             test_args+=(-only-testing:StillFocusedTests/HeldInkShapeTests -only-testing:StillFocusedTests/PencilShapeHoldTests
                        -only-testing:StillFocusedTests/RecentClosedNotesTests -only-testing:StillFocusedTests/CoverPenSettingsTests
+                       -only-testing:StillFocusedTests/NotebookRainTests -only-testing:StillFocusedUITests/NotebookRainUITests
                        -only-testing:StillFocusedUITests/ClosedStickyShelfJourneyTests -only-testing:StillFocusedUITests/ClosedCoverPenJourneyTests)
-            if ! command -v ffmpeg >/dev/null; then
-              HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
-            fi
             python3 ../scripts/record-sticky-demo.py "$device" &
             recorder=$!
           else
@@ -93,10 +91,10 @@ jobs:
           fi
           exit "$failed"
       - uses: actions/upload-artifact@v4
-        if: always() && inputs.task == 'ink-update' && matrix.suite == 'notebook'
+        if: always() && startsWith(inputs.task, 'ink-') && matrix.suite == 'notebook'
         with:
           name: Closed-sticky-motion
-          path: ${{ runner.temp }}/sticky-demo/*.mp4
+          path: ${{ runner.temp }}/sticky-demo/
           if-no-files-found: error
           retention-days: 3
       - name: Record the simulator results

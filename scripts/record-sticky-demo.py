@@ -14,22 +14,31 @@ def export_movie(raw, output, crop, capture_start, events, orientation):
     x, y, w, h = crop
     if not (0 <= x < 1 and 0 <= y < 1 and w > 0 and h > 0 and x + w <= 1.002 and y + h <= 1.002):
         raise ValueError(f"Invalid cover bounds: {crop}")
-    swipe, tap, settled = (t - capture_start for t in events)
-    if not (0 < swipe < tap <= settled):
+    swipe_at, tap_at, settled_at = events
+    if not (capture_start < swipe_at < tap_at <= settled_at):
         raise ValueError(f"Invalid gesture timestamps: {events}")
-    start = max(0, swipe - 0.65)
+    # SIGINT immediately follows the test's settled marker. Align to the actual
+    # stream end so encoder startup latency cannot clip the beginning of the swipe.
+    settled = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                             "-of", "default=nw=1:nk=1", str(raw)]))
+    swipe = max(0, settled - (settled_at - swipe_at))
+    crop_filter = f"crop=w='trunc(iw*{w:.8f}/2)*2':h='trunc(ih*{h:.8f}/2)*2':x='iw*{x:.8f}':y='ih*{y:.8f}'"
+    pink, reopened = note_switch_times(raw, crop_filter)
+    # Some VFR recordings hold their final frame longer than wall time. Verify
+    # the actual display changes and keep both transitions inside the excerpt.
+    start = max(0, pink - 3.5, min(swipe - 0.65, pink - 1.6))
     filters = ["fps=30", f"trim=start={start:.3f}", "setpts=PTS-STARTPTS"]
-    length = settled - start
+    length = min(settled, reopened + 1.45) - start
     # XCUITest may wait for accessibility to settle between gestures. Omit only
     # that stationary interval while preserving the recorded motion at full speed.
     if length > 10:
-        before_cut = min(4.0, max(0, tap - start - 1.0))
-        after_cut = max(before_cut, min(tap - start - 0.35, before_cut + length - 9.4))
+        before_cut = pink - start + 0.9
+        after_cut = max(before_cut, min(reopened - start - 1.0, before_cut + length - 9.4))
         if after_cut > before_cut:
             filters.extend([f"select='not(between(t,{before_cut:.3f},{after_cut:.3f}))'", "setpts=N/(30*TB)"])
             length -= after_cut - before_cut
     width, height = (900, 1280) if orientation == "portrait" else (1280, 900)
-    filters.extend([f"crop=w='trunc(iw*{w:.8f}/2)*2':h='trunc(ih*{h:.8f}/2)*2':x='iw*{x:.8f}':y='ih*{y:.8f}'",
+    filters.extend([crop_filter,
                     f"scale={width}:{height}", "setsar=1", "tpad=stop_mode=clone:stop_duration=3", "format=yuv420p"])
     output.parent.mkdir(parents=True, exist_ok=True)
     duration = min(10, max(5, length))
@@ -41,7 +50,33 @@ def export_movie(raw, output, crop, capture_start, events, orientation):
     track = info["streams"][0]
     if (track["width"], track["height"]) != (width, height) or not 4.9 <= float(info["format"]["duration"]) <= 10.1:
         raise RuntimeError(f"Unexpected demo format: {info}")
+    note_switch_times(output)
     print(f"Saved {output.name}: {info}", flush=True)
+
+
+def note_switch_times(movie, crop=None):
+    filter_chain = (crop + "," if crop else "") + "fps=8,scale=32:40"
+    frames = subprocess.check_output(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(movie), "-vf",
+                                      filter_chain, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+    # Both covers place these samples inside the writing card. The fixture starts
+    # yellow, files it to reveal fresh pink paper, then reopens the yellow note.
+    phase = 0
+    transitions = []
+    frame_size = 32 * 40 * 3
+    for start in range(0, len(frames) - frame_size + 1, frame_size):
+        yellow = pink = 0
+        for row in range(8, 18):
+            for col in range(7, 16):
+                i = start + (row * 32 + col) * 3
+                r, g, b = frames[i:i + 3]
+                yellow += r >= g - 5 and g > 135 and g - b > 32
+                pink += r - g > 34 and r - b > 18
+        if (phase == 0 and yellow > 40) or (phase == 1 and pink > 40) or (phase == 2 and yellow > 40):
+            transitions.append(start / frame_size / 8)
+            phase += 1
+    if phase != 3:
+        raise RuntimeError(f"The encoded movie does not show the whole yellow/pink/yellow note change (phase {phase})")
+    return transitions[1], transitions[2]
 
 
 def record(device, work):
@@ -100,9 +135,26 @@ def capture(device, work, cue, done, orientation):
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
-    export_movie(raw, work / f"sticky-demo/Closed-sticky-notes-{orientation}.mp4", json.loads(cue.read_text()),
-                 capture_start, json.loads(stop.read_text()), orientation)
+    source = work / "sticky-demo" / f"Closed-sticky-notes-{orientation}-source.mp4"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    if not raw.is_file() or raw.stat().st_size < 4096:
+        raise RuntimeError("The simulator did not write a movie")
+    raw.replace(source)
+    source.with_suffix(".json").write_text(json.dumps({"orientation": orientation, "crop": json.loads(cue.read_text()),
+                                                      "captureStart": capture_start, "events": json.loads(stop.read_text())}))
+    print(f"Saved {source.name} and its measured viewport and interaction times", flush=True)
+
+
+def render_sources(folder, destination):
+    for orientation in ("portrait", "landscape"):
+        raw = folder / f"Closed-sticky-notes-{orientation}-source.mp4"
+        cue = json.loads(raw.with_suffix(".json").read_text())
+        export_movie(raw, destination / f"Closed-sticky-notes-{orientation}.mp4", cue["crop"],
+                     cue["captureStart"], cue["events"], orientation)
 
 
 if __name__ == "__main__":
-    record(sys.argv[1], Path(os.environ["RUNNER_TEMP"]))
+    if len(sys.argv) == 4 and sys.argv[1] == "render":
+        render_sources(Path(sys.argv[2]), Path(sys.argv[3]))
+    else:
+        record(sys.argv[1], Path(os.environ["RUNNER_TEMP"]))

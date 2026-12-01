@@ -89,7 +89,7 @@ struct BookReaderView: View {
     @Environment(\.scenePhase) private var scene
     @ObservedObject var shelf: Bookshelf
     let book: ReadingBook
-    @StateObject private var rain = ReadingRain()
+    @State private var rainOwner = UUID()
     @AppStorage("still.books.theme") private var theme = ReadingTheme.paper
     @AppStorage("still.books.font") private var font = ReadingFont.serif
     @AppStorage("still.books.fontSize") private var fontSize = 21.0
@@ -164,15 +164,15 @@ struct BookReaderView: View {
             Button("OK") { readError = nil; shelf.error = nil }
         } message: { Text(readError ?? shelf.error ?? "") }
         .onAppear { rainEnabled = autoRain }
-        .onDisappear { rainEnabled = false; rain.stop() }
+        .onDisappear { rainEnabled = false; RainPlayback.shared.stop(for: rainOwner) }
         .task(id: rainEnabled && scene == .active) {
             if rainEnabled && scene == .active {
-                do { try rain.play(volume: rainVolume) }
+                do { try RainPlayback.shared.play(for: rainOwner, volume: rainVolume) }
                 catch is CancellationError {}
                 catch { readError = error.localizedDescription; rainEnabled = false }
-            } else { rain.stop() }
+            } else { RainPlayback.shared.stop(for: rainOwner) }
         }
-        .onChange(of: rainVolume) { _, volume in rain.setVolume(volume) }
+        .onChange(of: rainVolume) { _, volume in RainPlayback.shared.setVolume(volume, for: rainOwner) }
     }
 
     private var topControls: some View {

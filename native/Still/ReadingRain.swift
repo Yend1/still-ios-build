@@ -2,9 +2,18 @@ import AVFAudio
 import SwiftUI
 
 @MainActor
-final class ReadingRain: ObservableObject {
+protocol RainAudio: AnyObject {
+    var hasSource: Bool { get }
+    func play(volume: Double) throws
+    func setVolume(_ volume: Double)
+    func stop()
+}
+
+@MainActor
+final class ReadingRain: RainAudio {
     private var engine: AVAudioEngine?
     private var interruption: (any NSObjectProtocol)?
+    var hasSource: Bool { engine != nil }
 
     func play(volume: Double) throws {
         if engine != nil { setVolume(volume); return }
@@ -57,4 +66,38 @@ final class ReadingRain: ObservableObject {
         engine = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
+}
+
+/// A single continuous source serves the foreground reading/writing sessions.
+/// A disappearing reader cannot silence a notebook that just took over.
+@MainActor final class RainPlayback {
+    static let shared = RainPlayback(audio: ReadingRain())
+    private let audio: RainAudio
+    private var clients: [(id: UUID, volume: Double)] = []
+
+    init(audio: RainAudio) { self.audio = audio }
+
+    func play(for id: UUID, volume: Double) throws {
+        try Task.checkCancellation()
+        let volume = Self.volume(volume)
+        if !audio.hasSource { try audio.play(volume: volume) }
+        else { audio.setVolume(volume) }
+        clients.removeAll { $0.id == id }
+        clients.append((id, volume))
+    }
+
+    func setVolume(_ volume: Double, for id: UUID) {
+        guard let index = clients.firstIndex(where: { $0.id == id }) else { return }
+        clients[index].volume = Self.volume(volume)
+        if index == clients.count - 1 { audio.setVolume(clients[index].volume) }
+    }
+
+    func stop(for id: UUID) {
+        guard let index = clients.firstIndex(where: { $0.id == id }) else { return }
+        clients.remove(at: index)
+        if clients.isEmpty { audio.stop() }
+        else if index == clients.count, let front = clients.last { audio.setVolume(front.volume) }
+    }
+
+    static func volume(_ value: Double) -> Double { value.isFinite ? min(1, max(0, value)) : 0.45 }
 }
