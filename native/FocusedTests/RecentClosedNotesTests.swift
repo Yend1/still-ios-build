@@ -1,4 +1,5 @@
 import PencilKit
+import SwiftUI
 import XCTest
 @testable import Still
 
@@ -8,6 +9,64 @@ import XCTest
         root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     }
     override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
+
+    func testThumbnailFitsPageAndShowsPencilFinelinerAndHighlightAtTheirPageCoordinates() throws {
+        var page = NotePage(stickyColor: "#FFFFFF", paper: .blank)
+        let pencilPath = [CGPoint(x: 82, y: 140), CGPoint(x: 305, y: 140)]
+        let stroke = try XCTUnwrap(HeldPencilInk.stroke(pencilPath, ink: PKInk(.pen, color: .black), diameter: 18))
+        page.layers[0].setDrawing(PKDrawing(strokes: [stroke]))
+        let pen = ReferenceFineliner.Stroke(points: [CGPoint(x: 480, y: 502), CGPoint(x: 704, y: 502)],
+                                            width: 18, color: .init(red: 0.05, green: 0.1, blue: 0.9))
+        let marker = HighlighterStroke(points: [CGPoint(x: 455, y: 887), CGPoint(x: 690, y: 887)],
+                                       width: 34, color: .init(red: 245, green: 60, blue: 65))
+        page.layers.append(InkLayer(fineliners: [pen]))
+        page.layers.append(InkLayer(highlights: [marker]))
+
+        // UIHostingController exercises the same proposed card size and clipping as the cover.
+        // The cached portrait bitmap is 225 x 300 pt, much larger than either shelf card.
+        for size in [CGSize(width: 110, height: 123), CGSize(width: 98, height: 76)] {
+            let bounds = CGRect(origin: .zero, size: size)
+            let preview = ClosedStickyThumbnail(page: page, stock: "#FFFFFF", assets: root, warm: false)
+                    .frame(width: size.width, height: size.height).clipped()
+            let host = UIHostingController(rootView: preview)
+            let window = UIWindow(frame: bounds)
+            let parent = UIViewController()
+            window.rootViewController = parent
+            window.isHidden = false
+            defer { window.isHidden = true }
+            parent.addChild(host)
+            host.view.frame = bounds
+            parent.view.addSubview(host.view)
+            host.didMove(toParent: parent)
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 2
+            let rendered = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+                host.view.layer.render(in: renderer.cgContext)
+            }
+            let image = try XCTUnwrap(rendered.cgImage)
+            let scale = min(size.width / 768, size.height / 1024)
+            let pad = CGPoint(x: (size.width - 768 * scale) / 2, y: (size.height - 1024 * scale) / 2)
+            func verifyInk(x: CGFloat, y: CGFloat, matches: (UInt8, UInt8, UInt8) -> Bool) throws {
+                let center = CGPoint(x: (pad.x + x * scale) * 2, y: (pad.y + y * scale) * 2)
+                let region = CGRect(x: center.x - 12, y: center.y - 5, width: 24, height: 10).integral
+                let cropped = try XCTUnwrap(image.cropping(to: region))
+                let context = try XCTUnwrap(CGContext(data: nil, width: cropped.width, height: cropped.height,
+                    bitsPerComponent: 8, bytesPerRow: cropped.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+                context.draw(cropped, in: CGRect(x: 0, y: 0, width: cropped.width, height: cropped.height))
+                let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+                let count = stride(from: 0, to: cropped.width * cropped.height * 4, by: 4).filter {
+                    bytes[$0 + 3] > 180 && matches(bytes[$0], bytes[$0 + 1], bytes[$0 + 2])
+                }.count
+                XCTAssertGreaterThan(count, 8, "Ink missing near (\(x), \(y)) at card size \(size)")
+            }
+            try verifyInk(x: 180, y: 140) { r, g, b in r < 145 && g < 145 && b < 145 }
+            try verifyInk(x: 580, y: 502) { r, g, b in Int(b) > Int(r) + 35 && Int(b) > Int(g) + 25 }
+            try verifyInk(x: 568, y: 887) { r, g, b in Int(r) > Int(g) + 20 && Int(r) > Int(b) + 20 }
+        }
+    }
 
     func testFirstFoldFilingAndReopeningUseTheOriginalNotesAfterRelaunch() throws {
         let store = NotebookStore(root: root, seed: false)

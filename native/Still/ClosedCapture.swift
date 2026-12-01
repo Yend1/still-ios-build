@@ -123,6 +123,7 @@ struct ClosedStickyStack: View {
             .padding(.vertical, compact ? 12 : 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .ignoresSafeArea(.container, edges: .horizontal)
         .background(Color(hex: "#EAE5DD").ignoresSafeArea())
         .statusBarHidden()
         .onPreferenceChange(StickyEditorBusyKey.self) { busy in

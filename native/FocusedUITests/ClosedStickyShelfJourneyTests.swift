@@ -2,7 +2,7 @@ import UIKit
 import XCTest
 
 @MainActor final class ClosedStickyShelfJourneyTests: XCTestCase {
-    func testSwipeArchivesTheWritingNoteAndTappingItsThumbnailReopensIt() {
+    func testSwipeArchivesTheWritingNoteAndTappingItsThumbnailReopensIt() throws {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
@@ -39,15 +39,25 @@ import XCTest
         let portraitRatio = fullPortrait.image.size.width / fullPortrait.image.size.height
         capture(fullPortrait, named: "Closed sticky notes", frame: app.frame)
         if abs(portraitRatio - 900.0 / 1280.0) > 0.008 {
-            let viewport = launchCoverFormat("portrait", in: app)
-            assertPortrait(app, in: viewport.frame)
-            capture(viewport.screenshot(), named: "Closed sticky notes - portrait cover 900x1280 aspect", frame: viewport.frame)
+            let viewport = try launchCoverFormat("portrait", in: app)
+            captureCover(format: "portrait", viewport: viewport, screen: app.frame)
+            assertPortrait(app, in: viewport)
         }
 
-        // Measure the Duo simulator's response to a device rotation independently of the cover fixtures.
-        app.terminate()
-        app.launchEnvironment.removeValue(forKey: "STILL_FOCUSED_COVER_FORMAT")
+    }
+
+    func testLandscapeCoverFitsAndARecentNoteCanReopen() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["--focused-closed-sticky-tests", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["STILL_FOCUSED_RUN"] = UUID().uuidString
         app.launch()
+        let card = app.descendants(matching: .any)["closed-sticky-top"].firstMatch
+        let shelf = app.descendants(matching: .any)["closed-sticky-recents"].firstMatch
+        let thumbnails = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "closed-recent-"))
+        // Measure the Duo simulator's response to rotation independently of the cover fixture.
         XCUIDevice.shared.orientation = .landscapeLeft
         let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             app.frame.width > app.frame.height && card.exists && shelf.exists && card.frame.midX < shelf.frame.minX
@@ -58,9 +68,9 @@ import XCTest
         if nativeLandscape { assertLandscape(app, in: app.frame) }
         let landscapeRatio = fullAfterRotation.image.size.width / fullAfterRotation.image.size.height
         if !nativeLandscape || abs(landscapeRatio - 1280.0 / 900.0) > 0.008 {
-            let viewport = launchCoverFormat("landscape", in: app)
-            assertLandscape(app, in: viewport.frame)
-            capture(viewport.screenshot(), named: "Closed sticky notes - landscape cover 1280x900 aspect", frame: viewport.frame)
+            let viewport = try launchCoverFormat("landscape", in: app)
+            captureCover(format: "landscape", viewport: viewport, screen: app.frame)
+            assertLandscape(app, in: viewport)
         }
 
         let other = thumbnails.firstMatch
@@ -71,18 +81,54 @@ import XCTest
         XCTAssertEqual(XCTWaiter.wait(for: [reopened], timeout: 10), .completed, app.debugDescription)
     }
 
-    private func launchCoverFormat(_ format: String, in app: XCUIApplication) -> XCUIElement {
+    private func launchCoverFormat(_ format: String, in app: XCUIApplication) throws -> CGRect {
         app.terminate()
         app.launchEnvironment["STILL_FOCUSED_COVER_FORMAT"] = format
         app.launch()
         let viewport = app.descendants(matching: .any)["focused-closed-viewport"].firstMatch
         XCTAssertTrue(viewport.waitForExistence(timeout: 12), app.debugDescription)
+        let raw = try XCTUnwrap(viewport.value as? String)
+        let numbers = raw.split(separator: ",").compactMap { Double(String($0)) }.map { CGFloat($0) }
+        XCTAssertEqual(numbers.count, 4, raw)
+        let bounds = CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
+        attachText("Global SwiftUI bounds \(bounds)\nAX group bounds \(viewport.frame)\nFull simulator window \(app.frame)", name: "\(format) viewport measurements")
         let expected: CGFloat = format == "portrait" ? 900.0 / 1280.0 : 1280.0 / 900.0
-        XCTAssertEqual(viewport.frame.width / viewport.frame.height, expected, accuracy: 0.008)
-        return viewport
+        XCTAssertEqual(bounds.width / bounds.height, expected, accuracy: 0.001)
+        XCTAssertTrue(app.frame.insetBy(dx: -1, dy: -1).contains(bounds), "\(bounds) vs \(app.frame)")
+        return bounds
+    }
+
+    private func captureCover(format: String, viewport: CGRect, screen: CGRect) {
+        let target = format == "portrait" ? CGSize(width: 900, height: 1280) : CGSize(width: 1280, height: 900)
+        let original = XCUIScreen.main.screenshot().image
+        let options = UIGraphicsImageRendererFormat()
+        options.scale = 1
+        options.opaque = true
+        let cover = UIGraphicsImageRenderer(size: target, format: options).image { context in
+            let transform = context.cgContext
+            transform.scaleBy(x: target.width / viewport.width, y: target.height / viewport.height)
+            transform.translateBy(x: -viewport.minX, y: -viewport.minY)
+            original.draw(in: screen)
+        }
+        let label = "Closed sticky notes - \(format) cover \(Int(target.width))x\(Int(target.height))"
+        let attachment = XCTAttachment(image: cover, quality: .original)
+        attachment.name = label
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func attachText(_ detail: String, name: String) {
+        print("\(name)\n\(detail)")
+        let attachment = XCTAttachment(string: detail)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     private func assertPortrait(_ app: XCUIApplication, in bounds: CGRect) {
+        let previous = continueAfterFailure
+        continueAfterFailure = true
+        defer { continueAfterFailure = previous }
         let card = app.descendants(matching: .any)["closed-sticky-top"].firstMatch
         let shelf = app.descendants(matching: .any)["closed-sticky-recents"].firstMatch
         let visible = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "closed-recent-"))
@@ -95,10 +141,16 @@ import XCTest
                     return item.isHittable && recentBounds.contains(item.frame)
                 }
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed, app.debugDescription)
+        let result = XCTWaiter.wait(for: [ready], timeout: 8)
+        let buttons = Array(visible.allElementsBoundByIndex.prefix(3))
+        recordLayout(app: app, viewport: bounds, card: card, shelf: shelf, thumbnails: buttons, portrait: true)
+        XCTAssertEqual(result, .completed, app.debugDescription)
     }
 
     private func assertLandscape(_ app: XCUIApplication, in bounds: CGRect) {
+        let previous = continueAfterFailure
+        continueAfterFailure = true
+        defer { continueAfterFailure = previous }
         let card = app.descendants(matching: .any)["closed-sticky-top"].firstMatch
         let shelf = app.descendants(matching: .any)["closed-sticky-recents"].firstMatch
         let thumbnail = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "closed-recent-")).firstMatch
@@ -108,7 +160,30 @@ import XCTest
                 edges.contains(card.frame) && edges.contains(shelf.frame) && edges.contains(thumbnail.frame) &&
                 card.frame.maxX <= shelf.frame.minX + 2
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed, app.debugDescription)
+        let result = XCTWaiter.wait(for: [ready], timeout: 8)
+        recordLayout(app: app, viewport: bounds, card: card, shelf: shelf, thumbnails: [thumbnail], portrait: false)
+        XCTAssertEqual(result, .completed, app.debugDescription)
+    }
+
+    private func recordLayout(app: XCUIApplication, viewport: CGRect, card: XCUIElement, shelf: XCUIElement,
+                              thumbnails: [XCUIElement], portrait: Bool) {
+        let screenshot = XCUIScreen.main.screenshot()
+        let orientation = portrait ? "Portrait" : "Landscape"
+        let entries = thumbnails.filter { $0.exists }.map { ($0.label, $0.frame) }
+        let left = card.frame.minX - viewport.minX, right = viewport.maxX - card.frame.maxX
+        var report = "Screen \(app.frame)\nViewport \(viewport)\nWriting card \(card.frame)\nShelf \(shelf.frame)\nSide margins \(left), \(right)\n"
+        let pixels = ClosedNotePixels(image: screenshot.image, screen: app.frame)
+        if portrait, let margins = pixels?.paperMargins(in: viewport, at: card.frame.midY) {
+            report += "Visible yellow paper margins \(margins.0), \(margins.1) points\n"
+            XCTAssertEqual(margins.0, margins.1, accuracy: max(4, viewport.width * 0.025), report)
+        }
+        for (title, rect) in entries {
+            let ink = pixels?.inkPixels(in: rect.insetBy(dx: rect.width * 0.08, dy: rect.height * 0.08)) ?? 0
+            report += "\(title): \(rect), dark ink samples \(ink)\n"
+            XCTAssertGreaterThan(ink, 1, "Missing preview ink in \(title) at \(rect)")
+        }
+        attachText(report, name: "\(orientation) cover layout and visible ink")
+        if portrait { XCTAssertEqual(left, right, accuracy: max(4, viewport.width * 0.025), report) }
     }
 
     private func capture(_ screenshot: XCUIScreenshot, named name: String, frame: CGRect) {
@@ -123,5 +198,68 @@ import XCTest
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+}
+
+private struct ClosedNotePixels {
+    let screen: CGRect
+    let width: Int
+    let height: Int
+    let bytes: [UInt8]
+
+    init?(image: UIImage, screen: CGRect) {
+        self.screen = screen
+        let width = Int((image.size.width * image.scale).rounded())
+        let height = Int((image.size.height * image.scale).rounded())
+        self.width = width
+        self.height = height
+        let size = CGSize(width: CGFloat(width), height: CGFloat(height))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let normalized = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        guard let source = normalized.cgImage else { return nil }
+        var buffer = [UInt8](repeating: 0, count: 4 * width * height)
+        let success = buffer.withUnsafeMutableBytes { data -> Bool in
+            guard let cg = CGContext(data: data.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                     bytesPerRow: 4 * width, space: CGColorSpaceCreateDeviceRGB(),
+                                     bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return false }
+            cg.draw(source, in: CGRect(origin: .zero, size: size))
+            return true
+        }
+        guard success else { return nil }
+        bytes = buffer
+    }
+
+    private func x(_ point: CGFloat) -> Int { min(width - 1, max(0, Int((point - screen.minX) / screen.width * CGFloat(width)))) }
+    private func y(_ point: CGFloat) -> Int { min(height - 1, max(0, Int((point - screen.minY) / screen.height * CGFloat(height)))) }
+
+    func paperMargins(in viewport: CGRect, at row: CGFloat) -> (CGFloat, CGFloat)? {
+        let left = x(viewport.minX), right = x(viewport.maxX), rowOffset = y(row) * width
+        var first: Int?, last: Int?
+        for column in left...right {
+            let i = (rowOffset + column) * 4
+            if Int(bytes[i]) > 145, Int(bytes[i + 1]) > 125, Int(bytes[i + 1]) - Int(bytes[i + 2]) > 35 {
+                if first == nil { first = column }
+                last = column
+            }
+        }
+        guard let first, let last else { return nil }
+        let scale = screen.width / CGFloat(width)
+        return (CGFloat(first - left) * scale, CGFloat(right - last) * scale)
+    }
+
+    func inkPixels(in rect: CGRect) -> Int {
+        guard rect.width > 0, rect.height > 0 else { return 0 }
+        var count = 0
+        for row in y(rect.minY)...y(rect.maxY) {
+            for column in x(rect.minX)...x(rect.maxX) {
+                let i = (row * width + column) * 4
+                if max(bytes[i], bytes[i + 1], bytes[i + 2]) < 135 { count += 1 }
+            }
+        }
+        return count
     }
 }

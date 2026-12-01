@@ -87,11 +87,18 @@ struct FocusedClosedCover: View {
             let ratio: CGFloat = format == "landscape" ? 1280.0 / 900.0 : 900.0 / 1280.0
             GeometryReader { screen in
                 let width = min(screen.size.width, screen.size.height * ratio)
-                ClosedStickyStack(store: store)
+                GeometryReader { paper in
+                    let rect = paper.frame(in: .global)
+                    let measurement = [rect.minX, rect.minY, rect.width, rect.height].map { String(Double($0)) }.joined(separator: ",")
+                    ClosedStickyStack(store: store)
+                        .frame(width: paper.size.width, height: paper.size.height)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("focused-closed-viewport")
+                        // AX groups include descendant shadows and offscreen scroll content. Use the real layout instead.
+                        .accessibilityValue(measurement)
+                }
                     .frame(width: width, height: width / ratio)
                     .clipped()
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("focused-closed-viewport")
                     .position(x: screen.size.width / 2, y: screen.size.height / 2)
             }
             .ignoresSafeArea()

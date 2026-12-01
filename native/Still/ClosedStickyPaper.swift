@@ -113,19 +113,33 @@ struct ClosedStickyThumbnail: UIViewRepresentable {
     let assets: URL
     let warm: Bool
 
-    final class Thumbnail: UIImageView {
+    final class Thumbnail: UIView {
+        let imageView = UIImageView()
         var page: NotePage?
         var assets: URL?
         var warm = true
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            imageView.contentMode = .scaleAspectFit
+            imageView.isUserInteractionEnabled = false
+            imageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            imageView.frame = bounds
+            addSubview(imageView)
+            isAccessibilityElement = false
+        }
+        required init?(coder: NSCoder) { fatalError("Programmatic thumbnail") }
     }
 
     func makeUIView(context: Context) -> Thumbnail {
-        let view = Thumbnail()
-        view.contentMode = .scaleAspectFit
-        view.isAccessibilityElement = false
-        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        view.setContentHuggingPriority(.defaultLow, for: .vertical)
-        return view
+        Thumbnail(frame: .zero)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: Thumbnail, context: Context) -> CGSize? {
+        // The shelf supplies the card frame. Letting UIImageView choose it from the
+        // larger bitmap would center-crop handwriting outside the card's middle.
+        guard let width = proposal.width, let height = proposal.height else { return nil }
+        return CGSize(width: width, height: height)
     }
 
     func updateUIView(_ view: Thumbnail, context: Context) {
@@ -137,7 +151,7 @@ struct ClosedStickyThumbnail: UIViewRepresentable {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         let thumbnail = CGSize(width: size.width * scale, height: size.height * scale)
-        view.image = UIGraphicsImageRenderer(size: thumbnail, format: format).image { renderer in
+        view.imageView.image = UIGraphicsImageRenderer(size: thumbnail, format: format).image { renderer in
             renderer.cgContext.scaleBy(x: scale, y: scale)
             PageRenderer.draw(page: page, assets: assets, in: renderer.cgContext, warm: warm)
         }
