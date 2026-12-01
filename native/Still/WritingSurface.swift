@@ -1305,7 +1305,7 @@ struct CurlBook: UIViewControllerRepresentable {
         private var targetPage: UUID?
         private var sourcePage: UUID?
         private var appending = false
-        private var stickyViewport: CGSize?
+        private var stickyContact: (size: CGSize, availableBelow: CGFloat)?
         weak var fallbackPan: UIPanGestureRecognizer?
         private var hosts: [UUID: PageHost] = [:]
         private(set) var spreadController: SpreadContainer?
@@ -1444,27 +1444,36 @@ struct CurlBook: UIViewControllerRepresentable {
             let size = controller.view.bounds.size
             if drag.state == .began {
                 guard !transitioning, !parent.session.isWriting, size.width > 0, size.height > 0 else { return }
-                stickyViewport = size
+                let localStart = controller.view.convert(drag.start, from: drag.view)
+                let availableBelow: CGFloat
+                if let window = controller.view.window {
+                    let screenStart = window.convert(drag.start, from: drag.view)
+                    availableBelow = max(0, window.bounds.maxY - window.safeAreaInsets.bottom - screenStart.y) / size.height
+                } else {
+                    availableBelow = max(0, size.height - localStart.y) / size.height
+                }
+                stickyContact = (size, availableBelow)
                 setTransitioning(true)
                 parent.session.recordCoverInput("begin \(Int(size.width))x\(Int(size.height))")
-                let localStart = controller.view.convert(drag.start, from: drag.view)
-                apply(.begin(contactHeight: localStart.y / size.height) { [weak self, weak controller] in
+                apply(.begin(contactX: min(1, max(0, localStart.x / size.width))) { [weak self, weak controller] in
                     guard let self else { return }
-                    self.stickyViewport = nil
+                    self.stickyContact = nil
                     self.setTransitioning(false)
                     if let controller { self.scheduleUpdate(controller) }
                 })
             }
-            guard let initialSize = stickyViewport else { return }
-            let resized = StickyPeelPolicy.resized(from: initialSize, to: size)
-            let progress = drag.travel / initialSize.width
+            guard let initial = stickyContact else { return }
+            let resized = StickyPeelPolicy.resized(from: initial.size, to: size)
+            let progress = max(0, drag.travel / initial.size.height)
             if !resized && (drag.state == .began || drag.state == .changed) {
                 apply(.follow(progress: progress))
                 return
             }
-            stickyViewport = nil
-            let commit = StickyPeelPolicy.shouldFile(progress: progress, velocity: drag.velocity / initialSize.width,
-                                                     cancelled: resized || drag.state != .ended)
+            stickyContact = nil
+            let pulledSideways = abs(drag.current.x - drag.start.x) > drag.travel * 1.25
+            let commit = StickyPeelPolicy.shouldFile(progress: progress, velocity: drag.velocity / initial.size.height,
+                                                     cancelled: resized || drag.state != .ended || pulledSideways,
+                                                     availableBelow: initial.availableBelow)
             parent.session.recordCoverInput("lift \(Int(progress * 100))% \(commit ? "file" : "return")")
             apply(.release(progress: progress, commit: commit))
         }
@@ -1542,7 +1551,7 @@ struct CurlBook: UIViewControllerRepresentable {
             // canvas from removing the recognizer's original touch target.
             if parent.stickyPeel != nil { mountCoverInput(on: controller, in: controller.view.window) }
             dragTurn?.requiresInwardEdgeDrag = parent.stickyPeel == nil
-            dragTurn?.tracksMovingSheet = parent.stickyPeel != nil
+            dragTurn?.interaction = parent.stickyPeel != nil ? .stickyTear : .pageTurn
             dragTurn?.isEnabled = canTurn && (parent.animated || parent.stickyPeel != nil)
             fallbackPan?.isEnabled = canTurn && !parent.animated && parent.stickyPeel == nil
         }

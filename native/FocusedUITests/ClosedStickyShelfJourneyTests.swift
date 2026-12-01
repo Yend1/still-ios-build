@@ -2,7 +2,7 @@ import UIKit
 import XCTest
 
 @MainActor final class ClosedStickyShelfJourneyTests: XCTestCase {
-    func testSwipeArchivesTheWritingNoteAndTappingItsThumbnailReopensIt() throws {
+    func testPullingDownFilesTheWritingNoteAndTappingItsThumbnailReopensIt() throws {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
@@ -24,7 +24,7 @@ import XCTest
         XCTAssertEqual(card.value as? String, "Groceries")
         assertPortrait(app, in: app.frame)
 
-        swipeWritingCard(app, card: card, towardRight: false)
+        dragWritingCard(app, card: card, motion: .tear)
         waitForHittable(archived, in: app)
         XCTAssertNotEqual(card.value as? String, "Groceries")
         archived.tap()
@@ -42,11 +42,6 @@ import XCTest
             captureCover(format: "portrait", viewport: cover, screen: app.frame)
             assertPortrait(app, in: cover)
         }
-        let center = card.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.52))
-        center.press(forDuration: 0.1, thenDragTo: center.withOffset(CGVector(dx: -12, dy: 0)),
-                     withVelocity: .slow, thenHoldForDuration: 0.1)
-        XCTAssertEqual(card.value as? String, "Groceries")
-        XCTAssertFalse(archived.exists)
     }
 
     func testRecordPortraitNoteChange() throws { try recordCover("portrait") }
@@ -70,39 +65,61 @@ import XCTest
         try recordNoteSwitch(app: app, card: card, archived: app.buttons["closed-recent-\(id)"], cover: cover)
     }
 
-    private func swipeWritingCard(_ app: XCUIApplication, card: XCUIElement, towardRight: Bool) {
+    private enum CoverMotion { case tear, shortPull, sideways }
+
+    private func dragWritingCard(_ app: XCUIApplication, card: XCUIElement, motion: CoverMotion) {
         let canvas = card.descendants(matching: .any)["pencilkit-canvas"].firstMatch
         XCTAssertTrue(canvas.waitForExistence(timeout: 8))
         // The paper peels with the finger. Use coordinates anchored to the stationary window,
         // not an XCUICoordinate that is re-resolved against the moving card each animation frame.
         let origin = app.coordinate(withNormalizedOffset: .zero)
         let area = canvas.frame.intersection(card.frame).intersection(app.frame)
-        let y = area.midY - app.frame.minY
-        let x = area.minX - app.frame.minX
-        let from = origin.withOffset(CGVector(dx: x + area.width * (towardRight ? 0.22 : 0.66), dy: y))
-        let to = origin.withOffset(CGVector(dx: x + area.width * (towardRight ? 0.96 : 0.02), dy: y))
-        from.press(forDuration: 0.12, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.16)
-        let tools = app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Show tools", "Hide tools")).firstMatch
-        let input = tools.exists ? (tools.value as? String ?? "(no trace)") : "(no tools button)"
-        attachText("From \(from.screenPoint) to \(to.screenPoint)\nCanvas \(area)\n\(input)", name: "Cover swipe input")
+        let x = area.minX + area.width * 0.57
+        let y = area.minY + area.height * 0.57
+        let from = origin.withOffset(CGVector(dx: x - app.frame.minX, dy: y - app.frame.minY))
+        let distance: CGVector
+        switch motion {
+        case .tear: distance = CGVector(dx: 0, dy: min(area.height * 0.46, app.frame.maxY - y - 8))
+        case .shortPull: distance = CGVector(dx: 0, dy: 12)
+        case .sideways: distance = CGVector(dx: -area.width * 0.49, dy: 0)
+        }
+        let to = from.withOffset(distance)
+        from.press(forDuration: 0.12, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.24)
+        let trace = app.descendants(matching: .any)["focused-cover-input-trace"].firstMatch
+        let input = trace.exists ? (trace.value as? String ?? "(empty)") : "(no input trace)"
+        attachText("From \(from.screenPoint) to \(to.screenPoint)\nCanvas \(area)\n\(input)", name: "Cover \(motion) input")
     }
 
     private func recordNoteSwitch(app: XCUIApplication, card: XCUIElement, archived: XCUIElement, cover: CGRect) throws {
         let orientation = cover.width > cover.height ? "landscape" : "portrait"
         let screen = app.frame
-        let crop = [(cover.minX - screen.minX) / screen.width, (cover.minY - screen.minY) / screen.height,
-                    cover.width / screen.width, cover.height / screen.height].map { Double($0) }
+        func normalized(_ rect: CGRect, in bounds: CGRect) -> [Double] {
+            [(rect.minX - bounds.minX) / bounds.width, (rect.minY - bounds.minY) / bounds.height,
+             rect.width / bounds.width, rect.height / bounds.height].map { Double($0) }
+        }
+        let crop = normalized(cover, in: screen)
+        let pixels = try XCTUnwrap(ClosedNotePixels(image: XCUIScreen.main.screenshot().image, screen: screen))
+        let paper = normalized(try XCTUnwrap(pixels.writingPaper(in: card.frame.intersection(cover))), in: cover)
+        for motion in [CoverMotion.shortPull, .sideways] {
+            dragWritingCard(app, card: card, motion: motion)
+            // A completed file changes both the active note and the contents of Recent.
+            Thread.sleep(forTimeInterval: 0.45)
+            XCTAssertEqual(card.value as? String, "Groceries", "\(motion) changed the writing note")
+            XCTAssertFalse(archived.exists, "\(motion) filed the note")
+        }
         Thread.sleep(forTimeInterval: 0.65)
         let swipe = Date().timeIntervalSince1970
-        swipeWritingCard(app, card: card, towardRight: orientation == "portrait")
+        dragWritingCard(app, card: card, motion: .tear)
         XCTAssertTrue(archived.waitForExistence(timeout: 8))
+        XCTAssertNotEqual(card.value as? String, "Groceries")
         Thread.sleep(forTimeInterval: 0.75)
         let tap = Date().timeIntervalSince1970
         archived.tap()
         let reopened = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in card.value as? String == "Groceries" }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [reopened], timeout: 8), .completed)
+        XCTAssertFalse(archived.exists)
         Thread.sleep(forTimeInterval: 0.7)
-        let data = try JSONEncoder().encode(["crop": crop, "events": [swipe, tap, Date().timeIntervalSince1970]])
+        let data = try JSONEncoder().encode(["crop": crop, "paper": paper, "events": [swipe, tap, Date().timeIntervalSince1970]])
         let timing = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
         timing.name = "Sticky motion timing \(orientation)"
         timing.lifetime = .keepAlways

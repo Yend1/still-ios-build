@@ -2,18 +2,24 @@ import UIKit
 import CoreImage.CIFilterBuiltins
 import UIKit.UIGestureRecognizerSubclass
 
-/// Direct-touch page turn. The first horizontal movement starts the preview.
+/// Direct finger input for an ordinary horizontal page turn or a downward cover tear.
 final class FingerPageTurn: UIGestureRecognizer {
+    enum Interaction { case pageTurn, stickyTear }
     var accepts: (CGPoint) -> Bool = { _ in true }
     var requiresInwardEdgeDrag = true
-    var tracksMovingSheet = false
+    var interaction = Interaction.pageTurn
+    var tracksMovingSheet: Bool { interaction == .stickyTear }
     private(set) var start = CGPoint.zero
     private(set) var current = CGPoint.zero
-    var travel: CGFloat { current.x - start.x }
+    var travel: CGFloat { displacement(at: current) }
     private(set) var velocity: CGFloat = 0
     private var previousTime: TimeInterval = 0
     private var tracked: UITouch?
     private var windowStart: CGPoint?
+
+    private func displacement(at point: CGPoint) -> CGFloat {
+        interaction == .stickyTear ? point.y - start.y : point.x - start.x
+    }
 
     private func location(_ touch: UITouch) -> CGPoint {
         guard let windowStart, let window = view?.window else { return touch.location(in: view) }
@@ -31,8 +37,15 @@ final class FingerPageTurn: UIGestureRecognizer {
         previousTime = touch.timestamp
     }
     static func initialState(from start: CGPoint, to point: CGPoint, width: CGFloat,
-                             requiresInwardEdgeDrag: Bool) -> UIGestureRecognizer.State {
+                             requiresInwardEdgeDrag: Bool, interaction: Interaction = .pageTurn) -> UIGestureRecognizer.State {
         let dx = point.x - start.x, dy = point.y - start.y
+        if interaction == .stickyTear {
+            let reach = max(abs(dx), abs(dy))
+            guard reach >= 4 else { return .possible }
+            if dy >= 4 && dy > abs(dx) * 1.10 { return .began }
+            if dy <= -4 || abs(dx) > max(6, abs(dy) * 1.20) || reach >= 14 { return .failed }
+            return .possible
+        }
         guard max(abs(dx), abs(dy)) >= 2 else { return .possible }
         guard abs(dx) > abs(dy) else { return .failed }
         if requiresInwardEdgeDrag, PageTurnPolicy.isAtEdge(start.x, width: width) {
@@ -46,15 +59,14 @@ final class FingerPageTurn: UIGestureRecognizer {
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let touch = tracked, touches.contains(touch) else { return }
         let point = location(touch)
-        let dx = point.x - start.x
         if state == .possible {
             let intent = Self.initialState(from: start, to: point, width: view?.bounds.width ?? 0,
-                                           requiresInwardEdgeDrag: requiresInwardEdgeDrag)
+                                           requiresInwardEdgeDrag: requiresInwardEdgeDrag, interaction: interaction)
             if intent == .possible { return }
             if intent == .failed { state = .failed; return }
         }
         let elapsed = touch.timestamp - previousTime
-        if elapsed > 0 { velocity = (dx - travel) / CGFloat(elapsed) }
+        if elapsed > 0 { velocity = (displacement(at: point) - travel) / CGFloat(elapsed) }
         current = point
         previousTime = touch.timestamp
         state = state == .possible ? .began : .changed

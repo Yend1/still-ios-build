@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 
-def export_movie(raw, output, crop, capture_start, events, orientation):
+def export_movie(raw, output, crop, capture_start, events, orientation, paper=None):
     if len(crop) != 4 or len(events) != 3:
         raise ValueError("Invalid recording cues")
     x, y, w, h = crop
@@ -48,7 +48,12 @@ def export_movie(raw, output, crop, capture_start, events, orientation):
     track = info["streams"][0]
     if (track["width"], track["height"]) != (width, height) or not 4.9 <= float(info["format"]["duration"]) <= 10.1:
         raise RuntimeError(f"Unexpected demo format: {info}")
-    note_switch_times(output)
+    first_pink, _ = note_switch_times(output)
+    if paper:
+        tear = verify_downward_tear(output, paper, first_pink)
+        still = output.with_name(output.stem + "-tearing.png")
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{tear:.4f}", "-i", str(output),
+                        "-frames:v", "1", str(still)], check=True)
     print(f"Saved {output.name}: {info}", flush=True)
 
 
@@ -84,6 +89,40 @@ def note_switch_times(movie, crop=None):
     raise RuntimeError("The movie does not show a settled yellow/pink/yellow note change")
 
 
+def verify_downward_tear(movie, paper, first_pink):
+    """Look for new pink above the descending original, with tape still fixed to the desk."""
+    x, y, w, h = paper
+    width, height, rate = 180, 240, 24
+    end = first_pink + 0.55
+    frames = subprocess.check_output(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(movie),
+                                      "-t", f"{end:.3f}", "-vf", f"fps={rate},scale={width}:{height}",
+                                      "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+    stride = width * height * 3
+    def region(x0, x1, y0, y1):
+        left, right = max(0, round((x + w * x0) * width)), min(width, round((x + w * x1) * width))
+        top, bottom = max(0, round((y + h * y0) * height)), min(height, round((y + h * y1) * height))
+        return [(row * width + col) * 3 for row in range(top, max(top + 1, bottom)) for col in range(left, right)]
+    upper = region(0.20, 0.80, 0.08, 0.19)
+    lower = region(0.20, 0.80, 0.62, 0.82)
+    # The exposed portion of tape above the paper sits against the desk, so its
+    # color should be stable even when the paper underneath changes.
+    tape = region(0.40, 0.55, -0.023, -0.006)
+    matches = []
+    for frame in range(len(frames) // stride):
+        start = frame * stride
+        pink = sum(1 for i in upper if frames[start + i] - frames[start + i + 1] > 34 and
+                   frames[start + i] - frames[start + i + 2] > 18)
+        yellow = sum(1 for i in lower if frames[start + i + 1] > 135 and
+                     frames[start + i + 1] - frames[start + i + 2] > 32)
+        change = sum(abs(frames[start + i + channel] - frames[i + channel])
+                     for i in tape for channel in range(3)) / (3 * len(tape))
+        if pink > len(upper) * 0.65 and yellow > len(lower) * 0.65 and change < 10:
+            matches.append(frame)
+    if not any(b == a + 1 for a, b in zip(matches, matches[1:])):
+        raise RuntimeError(f"{movie.name} does not visibly tear down from stationary tape")
+    return matches[len(matches) // 2] / rate
+
+
 def collect_sources(attachments, destination):
     manifest = json.loads((attachments / "manifest.json").read_text())
     destination.mkdir(parents=True, exist_ok=True)
@@ -111,7 +150,7 @@ def render_sources(folder, destination):
         raw = folder / f"Closed-sticky-notes-{orientation}-source.mp4"
         cue = json.loads(raw.with_suffix(".json").read_text())
         export_movie(raw, destination / f"Closed-sticky-notes-{orientation}.mp4", cue["crop"],
-                     cue["captureStart"], cue["events"], orientation)
+                     cue["captureStart"], cue["events"], orientation, cue.get("paper"))
 
 
 if __name__ == "__main__":

@@ -108,7 +108,8 @@ struct ClosedStickyStack: View {
             // Both orientations keep the same editor instance, its selection and its Pencil session.
             let layout = compact ? AnyLayout(HStackLayout(spacing: inset * 1.3)) : AnyLayout(VStackLayout(spacing: gap))
             layout {
-                activeCard.frame(height: compact ? contentHeight : heroHeight)
+                activeCard(coverHeight: size.height).frame(height: compact ? contentHeight : heroHeight)
+                    .zIndex(1)
                 recentShelf(recent, width: shelfWidth, height: shelfHeight, vertical: compact)
                     .frame(width: compact ? shelfWidth : nil, height: shelfHeight, alignment: .top)
             }
@@ -132,11 +133,12 @@ struct ClosedStickyStack: View {
         .onChange(of: automaticCaptureAllowed) { _, _ in finishReturnIfReady(busy: editorsBusy) }
     }
 
-    @ViewBuilder private var activeCard: some View {
+    @ViewBuilder private func activeCard(coverHeight: CGFloat) -> some View {
         if let id = store.library.closedStickySlots?.top, let book = store.notebook(id),
            book.kind == .quickNote, book.deletedAt == nil, !NotebookPIN.isLocked(id), !book.pages.isEmpty {
             let page = book.pages[min(max(0, book.lastPage), book.pages.count - 1)]
             ClosedStickyPeelCard(color: page.stickyColor ?? book.color, nextColor: store.nextClosedStickyColor(in: .top),
+                                 coverHeight: coverHeight, haptics: store.library.preferences.haptics,
                                  archive: {
                 do { _ = try store.advanceClosedSticky(.top, expected: id); return true }
                 catch { store.error = error.localizedDescription; return false }
@@ -144,7 +146,7 @@ struct ClosedStickyStack: View {
                 EditorView(store: store, bookID: id, stickySlot: .top, stickyPeel: motion)
             }
             .id(id)
-            .transition(reduceMotion ? .opacity : .asymmetric(insertion: .offset(y: 8).combined(with: .opacity), removal: .opacity))
+            .transition(.identity)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Writing note")
             .accessibilityValue(book.title)
@@ -166,7 +168,7 @@ struct ClosedStickyStack: View {
             }
             .frame(minHeight: shelfLabelHeight)
             if notes.isEmpty {
-                Text("Swipe your note aside to save it here.")
+                Text("Pull your note down to save it here.")
                     .font(.footnote).foregroundStyle(Color(hex: "#5E5951"))
                     .frame(maxWidth: .infinity, minHeight: min(itemHeight, 52), alignment: .leading)
             } else {

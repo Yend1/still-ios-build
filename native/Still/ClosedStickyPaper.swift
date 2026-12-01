@@ -6,6 +6,8 @@ import UIKit
 struct ClosedStickyPaper<Content: View>: View {
     let color: String
     let miniature: Bool
+    var showsTape = true
+    var restingShadow = true
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -16,8 +18,8 @@ struct ClosedStickyPaper<Content: View>: View {
             let paper = Color(hex: color)
             ZStack {
                 sheet.fill(paper)
-                    .shadow(color: Color.brown.opacity(0.21), radius: miniature ? 2 : 5, x: 1, y: miniature ? 3 : 6)
-                    .shadow(color: .black.opacity(0.12), radius: 0.7, x: 0, y: 0.8)
+                    .shadow(color: Color.brown.opacity(restingShadow ? 0.21 : 0), radius: miniature ? 2 : 5, x: 1, y: miniature ? 3 : 6)
+                    .shadow(color: .black.opacity(restingShadow ? 0.12 : 0), radius: 0.7, x: 0, y: 0.8)
                     .allowsHitTesting(false)
                 content()
                     .frame(width: size.width, height: size.height)
@@ -43,21 +45,28 @@ struct ClosedStickyPaper<Content: View>: View {
                 .accessibilityHidden(true)
             }
             .overlay(alignment: .top) {
-                let tapeWidth = min(size.width * (miniature ? 0.36 : 0.37), miniature ? 52 : 144)
-                let tapeHeight = tapeWidth * 354 / 2140
-                Image("StickyTape")
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: tapeWidth, height: tapeHeight)
-                    .opacity(0.74)
-                    .shadow(color: .black.opacity(0.10), radius: 0.45, x: 0.1, y: 0.65)
-                    .rotationEffect(.degrees(miniature ? -2.4 : -1.8))
-                    .offset(x: -tapeWidth * 0.035, y: -tapeHeight * 0.48)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                if showsTape { ClosedStickyTape(sheetWidth: size.width, miniature: miniature) }
             }
         }
+    }
+}
+
+struct ClosedStickyTape: View {
+    let sheetWidth: CGFloat
+    let miniature: Bool
+
+    var body: some View {
+        let width = min(sheetWidth * (miniature ? 0.36 : 0.37), miniature ? 52 : 144)
+        let height = width * 354 / 2140
+        Image("StickyTape")
+            .resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+            .frame(width: width, height: height)
+            .opacity(0.74)
+            .shadow(color: .black.opacity(0.10), radius: 0.45, x: 0.1, y: 0.65)
+            .rotationEffect(.degrees(miniature ? -2.4 : -1.8))
+            .offset(x: -width * 0.035, y: -height * 0.48)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 

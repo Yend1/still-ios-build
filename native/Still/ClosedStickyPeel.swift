@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 enum StickyPeelEvent {
-    case begin(contactHeight: CGFloat, settled: () -> Void)
+    case begin(contactX: CGFloat, settled: () -> Void)
     case follow(progress: CGFloat)
     case release(progress: CGFloat, commit: Bool)
 }
@@ -13,55 +13,48 @@ enum StickyPeelPolicy {
             || abs(old.width - new.width) > max(12, old.width * 0.08)
             || abs(old.height - new.height) > max(12, old.height * 0.08)
     }
-    /// Signed fractions of a card width, and widths per second. A tiny flick
-    /// or lifting while pulling the sheet back must never file the note.
-    static func shouldFile(progress: CGFloat, velocity: CGFloat, cancelled: Bool) -> Bool {
-        guard !cancelled, progress.isFinite, velocity.isFinite else { return false }
-        let directedSpeed = velocity * (progress < 0 ? -1 : 1)
-        guard directedSpeed > -0.65 else { return false }
-        return abs(progress) >= 0.34 || (abs(progress) >= 0.09 && directedSpeed >= 1.20)
+    /// Distances are fractions of the initial sheet height, positive toward the bottom of the screen.
+    static func shouldFile(progress: CGFloat, velocity: CGFloat, cancelled: Bool, availableBelow: CGFloat = 1) -> Bool {
+        guard !cancelled, progress.isFinite, velocity.isFinite, availableBelow.isFinite, velocity > -0.65 else { return false }
+        let threshold = min(0.16, max(0.065, availableBelow * 0.62))
+        return progress >= threshold || (progress >= 0.06 && velocity >= 0.9)
     }
 }
 
-/// The actual editor, paper, tape and shadow travel together. The gesture
-/// lives inside the writing surface so a Pencil or a toolbar tap cannot file a note.
+/// The editor and its ink leave on the front sheet. The tape is attached to the cover.
 struct ClosedStickyPeelCard<Editor: View>: View {
     let color: String
     let nextColor: String
+    let coverHeight: CGFloat
+    let haptics: Bool
     let archive: () -> Bool
     let editor: (@escaping (StickyPeelEvent) -> Void) -> Editor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var progress: CGFloat = 0
-    @State private var contactHeight: CGFloat = 0.5
+    @State private var contactX: CGFloat = 0.5
     @State private var interaction = UUID()
     @State private var settling = false
     @State private var tracking = false
+    @State private var dismissed = false
     @State private var endGesture: (() -> Void)?
 
     var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
-            let lift = min(abs(progress), 1)
             ZStack {
-                ClosedStickyPaper(color: nextColor, miniature: false) { Color.clear }
-                    .opacity(min(1, Double(lift * 8)))
+                ClosedStickyPaper(color: nextColor, miniature: false, showsTape: false) { Color.clear }
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
-                ClosedStickyPaper(color: color, miniature: false) { editor(handle) }
-                    .shadow(color: .black.opacity(reduceMotion ? 0 : 0.16 * Double(lift)),
-                            radius: 8 * lift, x: -progress * 3, y: lift * 7)
-                    .rotation3DEffect(.degrees(reduceMotion ? 0 : -Double(progress) * 22),
-                                      axis: (x: (contactHeight - 0.5) * 0.6, y: 1, z: 0),
-                                      anchor: UnitPoint(x: progress < 0 ? 1 : 0, y: contactHeight),
-                                      perspective: 0.60)
-                    .rotationEffect(.degrees(reduceMotion ? 0 : Double(progress * (0.5 - contactHeight)) * 7))
-                    .offset(x: reduceMotion ? 0 : size.width * progress * 0.95,
-                            y: reduceMotion ? 0 : -min(14, size.height * 0.05) * lift)
-                    .opacity(reduceMotion ? 1 - min(1, Double(abs(progress)) * 0.82) :
-                                1 - min(1, max(0, Double(abs(progress) - 0.86) / 0.32)))
+                ClosedStickyPaper(color: color, miniature: false, showsTape: false, restingShadow: false) {
+                    editor { event in handle(event, sheetHeight: size.height) }
+                }
+                    .modifier(DownwardPaperPeel(progress: progress, contactX: contactX, height: size.height, reduced: reduceMotion))
+                    .opacity(dismissed ? 0 : 1)
+            }
+            .overlay(alignment: .top) {
+                ClosedStickyTape(sheetWidth: size.width, miniature: false)
             }
             .onChange(of: size) { old, new in
-                // A rotation changes both the card's width and the physical drag axis.
                 if StickyPeelPolicy.resized(from: old, to: new) { interrupt() }
             }
         }
@@ -73,32 +66,38 @@ struct ClosedStickyPeelCard<Editor: View>: View {
         tracking = false
         settling = false
         progress = 0
+        dismissed = false
         let finish = endGesture
         endGesture = nil
         finish?()
     }
 
-    private func handle(_ event: StickyPeelEvent) {
+    private func handle(_ event: StickyPeelEvent, sheetHeight: CGFloat) {
         switch event {
-        case .begin(let height, let settled):
+        case .begin(let x, let settled):
             guard !settling else { return }
             interaction = UUID()
             tracking = true
             endGesture = settled
-            contactHeight = min(1, max(0, height))
+            contactX = min(1, max(0, x))
         case .follow(let amount):
             guard tracking, !settling else { return }
-            progress = min(1, max(-1, amount))
-        case .release(let amount, let commit):
+            progress = max(0, amount)
+        case .release(_, let commit):
             guard tracking, !settling else { return }
             let token = interaction
             settling = true
             tracking = false
-            let target: CGFloat = commit ? (amount < 0 ? -1.23 : 1.23) : 0
+            if commit && haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            // The note passes over the shelf and exits the display. Use a short dissolve
+            // at its current position when Reduce Motion is enabled.
             let animation: Animation = reduceMotion ? .easeOut(duration: 0.12) :
-                (commit ? .easeInOut(duration: 0.23) : .spring(duration: 0.32, bounce: 0.17))
+                (commit ? .easeIn(duration: 0.27) : .spring(duration: 0.30, bounce: 0.08))
             withAnimation(animation, completionCriteria: .logicallyComplete) {
-                progress = target
+                if commit {
+                    if reduceMotion { dismissed = true }
+                    else { progress = max(progress, (coverHeight + 32) / max(sheetHeight, 1) + 0.03) }
+                } else { progress = 0 }
             } completion: {
                 guard token == interaction else { return }
                 let finish = endGesture
@@ -106,12 +105,67 @@ struct ClosedStickyPeelCard<Editor: View>: View {
                 defer { finish?() }
                 settling = false
                 guard commit else { return }
-                if archive() {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                } else {
-                    withAnimation(.easeOut(duration: 0.15)) { progress = 0 }
+                if !archive() {
+                    withAnimation(.easeOut(duration: 0.15)) { progress = 0; dismissed = false }
                 }
             }
+        }
+    }
+}
+
+private struct DownwardPaperPeel: AnimatableModifier {
+    var progress: CGFloat
+    let contactX: CGFloat
+    let height: CGFloat
+    let reduced: Bool
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let pull = max(0, progress)
+        // Initially the top edge catches under the tape. Its free ends bow down
+        // before the center slips out and the sheet hangs flat again.
+        let flex = reduced ? 0 : min(1, pull / 0.07) * max(0, 1 - max(0, pull - 0.07) / 0.34)
+        let bow = min(17, height * 0.040) * flex
+        let edge = StickyLeadingEdge(bow: bow, crest: 0.5 + 0.13 * (contactX - 0.5))
+        let travel = reduced ? pull : pull - 0.024 * (1 - exp(-pull / 0.045))
+        content
+            .overlay(alignment: .top) {
+                LinearGradient(stops: [.init(color: .white.opacity(0.46), location: 0),
+                                       .init(color: .white.opacity(0.13), location: 0.34),
+                                       .init(color: .black.opacity(0.10), location: 0.60),
+                                       .init(color: .clear, location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: max(1, bow * 2.8))
+                    .opacity(Double(flex))
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+            .clipShape(edge)
+            .rotation3DEffect(.degrees(-6.5 * Double(flex)), axis: (x: 1, y: 0, z: 0),
+                              anchor: .top, perspective: 0.38)
+            .shadow(color: .black.opacity(Double(flex) * 0.20), radius: 5 * flex, y: 4 * flex)
+            .offset(y: height * travel)
+    }
+}
+
+private struct StickyLeadingEdge: Shape {
+    let bow: CGFloat
+    let crest: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width, h = rect.height, x = w * crest
+        return Path { path in
+            path.move(to: CGPoint(x: 0, y: bow))
+            path.addCurve(to: CGPoint(x: x, y: 0),
+                          control1: CGPoint(x: x * 0.45, y: bow), control2: CGPoint(x: x * 0.69, y: 0))
+            path.addCurve(to: CGPoint(x: w, y: bow),
+                          control1: CGPoint(x: x + (w - x) * 0.31, y: 0), control2: CGPoint(x: w * 0.84, y: bow))
+            path.addLine(to: CGPoint(x: w, y: h))
+            path.addLine(to: CGPoint(x: 0, y: h))
+            path.closeSubpath()
         }
     }
 }

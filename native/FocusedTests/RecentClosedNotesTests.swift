@@ -10,15 +10,31 @@ import XCTest
     }
     override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
 
-    func testPeelingEitherWayRequiresDistanceOrAnIntentionalOutwardFlick() {
-        for direction: CGFloat in [-1, 1] {
-            XCTAssertTrue(StickyPeelPolicy.shouldFile(progress: direction * 0.42, velocity: 0, cancelled: false))
-            XCTAssertTrue(StickyPeelPolicy.shouldFile(progress: direction * 0.16, velocity: direction * 1.8, cancelled: false))
-            XCTAssertFalse(StickyPeelPolicy.shouldFile(progress: direction * 0.16, velocity: 0, cancelled: false))
-            XCTAssertFalse(StickyPeelPolicy.shouldFile(progress: direction * 0.04, velocity: direction * 2.5, cancelled: false))
-            XCTAssertFalse(StickyPeelPolicy.shouldFile(progress: direction * 0.43, velocity: -direction, cancelled: false))
-            XCTAssertFalse(StickyPeelPolicy.shouldFile(progress: direction * 0.88, velocity: 0, cancelled: true))
+    func testTearCommitsDownwardAndAllowsAReachableReleaseNearThePhysicalBottom() {
+        XCTAssertTrue(StickyPeelPolicy.shouldFile(progress: 0.20, velocity: 0, cancelled: false))
+        XCTAssertTrue(StickyPeelPolicy.shouldFile(progress: 0.07, velocity: 1.4, cancelled: false))
+        XCTAssertTrue(StickyPeelPolicy.shouldFile(progress: 0.08, velocity: 0, cancelled: false, availableBelow: 0.11))
+        XCTAssertFalse(StickyPeelPolicy.shouldFile(progress: 0.08, velocity: 0, cancelled: false))
+        XCTAssertFalse(StickyPeelPolicy.shouldFile(progress: -0.42, velocity: -1.8, cancelled: false))
+        XCTAssertFalse(StickyPeelPolicy.shouldFile(progress: 0.04, velocity: 2.5, cancelled: false))
+        XCTAssertFalse(StickyPeelPolicy.shouldFile(progress: 0.43, velocity: -1.0, cancelled: false))
+        XCTAssertFalse(StickyPeelPolicy.shouldFile(progress: 0.88, velocity: 0, cancelled: true))
+    }
+
+    func testClosedPaperStartsOnlyADownwardPullAndNotebookTurnsStayHorizontal() {
+        let start = CGPoint(x: 160, y: 120)
+        func intent(_ dx: CGFloat, _ dy: CGFloat, _ motion: FingerPageTurn.Interaction) -> UIGestureRecognizer.State {
+            FingerPageTurn.initialState(from: start, to: CGPoint(x: start.x + dx, y: start.y + dy),
+                                        width: 360, requiresInwardEdgeDrag: motion == .pageTurn, interaction: motion)
         }
+        XCTAssertEqual(intent(1, 2, .stickyTear), .possible)
+        XCTAssertEqual(intent(4, 14, .stickyTear), .began)
+        XCTAssertEqual(intent(-6, 13, .stickyTear), .began)
+        XCTAssertEqual(intent(1, -9, .stickyTear), .failed)
+        XCTAssertEqual(intent(13, 1, .stickyTear), .failed)
+        XCTAssertEqual(intent(-13, 1, .stickyTear), .failed)
+        XCTAssertEqual(intent(12, 1, .pageTurn), .began)
+        XCTAssertEqual(intent(1, 12, .pageTurn), .failed)
     }
 
     func testMinorCoverInsetsPreserveTheDragButRotationCancelsIt() {
