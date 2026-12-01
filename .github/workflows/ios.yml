@@ -1,18 +1,18 @@
 name: Build and test Still
-run-name: Still Build 23
+run-name: Still Build 24
 on:
   workflow_dispatch:
     inputs:
       task:
         description: Build the installer, run the simulator checks, or do both
         type: choice
-        options: [both, installer, tests, reader-tests]
+        options: [both, installer, tests, reader-tests, ink-update]
         default: both
 permissions:
   contents: read
 jobs:
   installer:
-    if: inputs.task == 'both' || inputs.task == 'installer'
+    if: inputs.task == 'both' || inputs.task == 'installer' || inputs.task == 'ink-update'
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
@@ -31,13 +31,13 @@ jobs:
         run: |
           bash scripts/build-ios-device.sh
           mkdir -p dist
-          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-23-unsigned.ipa
+          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-24-unsigned.ipa
           cp native/build/device.*/device-build.json dist/
-          unzip -tq dist/Still-Build-23-unsigned.ipa
-          cd dist && shasum -a 256 Still-Build-23-unsigned.ipa > SHA256SUMS.txt
+          unzip -tq dist/Still-Build-24-unsigned.ipa
+          cd dist && shasum -a 256 Still-Build-24-unsigned.ipa > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Still-Build-23
+          name: Still-Build-24
           path: dist/
           if-no-files-found: error
           retention-days: 3
@@ -46,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(inputs.task == 'reader-tests' && '["reader"]' || '["notebook","reader"]') }}
+        suite: ${{ fromJSON(inputs.task == 'reader-tests' && '["reader"]' || inputs.task == 'ink-update' && '["notebook"]' || '["notebook","reader"]') }}
     runs-on: xcode-27
     timeout-minutes: 40
     steps:
@@ -61,7 +61,7 @@ jobs:
           if ! command -v xcodegen >/dev/null; then
             HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
           fi
-      - name: Test reader rotation, notebook links, and toolbar taps
+      - name: Run simulator tests
         run: |
           device="$(xcrun simctl list devices available -j | python3 scripts/select-ios-simulator.py 27.1 ${{ matrix.suite }})"
           xcrun simctl bootstatus "$device" -b > "$RUNNER_TEMP/simulator-boot.log" 2>&1 &
@@ -70,6 +70,8 @@ jobs:
           test_args=()
           if [[ "${{ matrix.suite }}" == reader ]]; then
             test_args+=(-only-testing:StillFocusedUITests/ReaderLandscapeJourneyTests)
+          elif [[ "${{ inputs.task }}" == ink-update ]]; then
+            test_args+=(-only-testing:StillFocusedTests/HeldInkShapeTests -only-testing:StillFocusedTests/PencilShapeHoldTests)
           else
             test_args+=(-skip-testing:StillFocusedUITests/ReaderLandscapeJourneyTests)
           fi

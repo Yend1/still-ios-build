@@ -307,11 +307,14 @@ final class NotebookCanvas: PKCanvasView {
     private let history = UndoManager()
     override var editingInteractionConfiguration: UIEditingInteractionConfiguration { .none }
     var programmaticChange: ((PKDrawing) -> Void)?
+    private(set) var isReplacingDrawing = false
     override var undoManager: UndoManager? { history }
     func replaceDrawing(_ replacement: PKDrawing, action: String = "Shape") {
         let previous = drawing
         history.registerUndo(withTarget: self) { canvas in canvas.replaceDrawing(previous, action: action) }
         history.setActionName(action)
+        isReplacingDrawing = true
+        defer { isReplacingDrawing = false }
         drawing = replacement
         programmaticChange?(replacement)
     }
@@ -336,6 +339,7 @@ private final class EraserContact: UIGestureRecognizer {
 final class NotebookCanvasHost: UIView {
     let canvas = NotebookCanvas()
     let ballpoint = BallpointCanvas(frame: .zero)
+    let heldShapes = NativeHeldShapeContact(target: nil, action: nil)
     private let contact = EraserContact(target: nil, action: nil)
     private let cursor = CAShapeLayer()
     var eraserRadius: CGFloat? {
@@ -354,6 +358,12 @@ final class NotebookCanvasHost: UIView {
         ballpoint.frame = bounds
         ballpoint.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(ballpoint)
+        heldShapes.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+        heldShapes.cancelsTouchesInView = false
+        heldShapes.delaysTouchesBegan = false
+        heldShapes.delaysTouchesEnded = false
+        canvas.addGestureRecognizer(heldShapes)
+        layer.addSublayer(heldShapes.preview.layer)
         cursor.fillColor = nil
         cursor.strokeColor = UIColor.darkGray.cgColor
         cursor.lineWidth = 1.5
@@ -381,6 +391,10 @@ final class NotebookCanvasHost: UIView {
 
     required init?(coder: NSCoder) { fatalError("Programmatic view") }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { heldShapes.cancelTracking() }
+    }
 }
 
 struct InkCanvas: UIViewRepresentable {
@@ -412,20 +426,31 @@ struct InkCanvas: UIViewRepresentable {
         context.coordinator.lastModelInk = source
         context.coordinator.lastAssignedDrawing = view.drawing
         context.coordinator.loading = false
+        let coordinator = context.coordinator
+        coordinator.heldShapes = host.heldShapes
+        host.heldShapes.canTakeOver = { [weak coordinator] in coordinator?.beginHeldShape() ?? false }
+        host.heldShapes.didFinish = { [weak coordinator, weak view] stroke, baseline in
+            if let view { coordinator?.finishHeldShape(stroke, on: view, baseline: baseline) }
+        }
         if session.isActive(pageID: pageID, hostID: hostID) { session.canvas = view }
         return host
     }
     func updateUIView(_ host: NotebookCanvasHost, context: Context) {
         let view = host.canvas
         guard let layer = currentLayer(), layer.id == self.layer.id, !layer.isVectorInk else {
+            host.heldShapes.cancelTracking()
             host.ballpoint.finish()
             host.isUserInteractionEnabled = false
             view.programmaticChange = nil
             return
         }
+        let settings = Coordinator.ToolSettings(tool: session.tool, color: session.color, width: session.width, density: session.density)
+        if context.coordinator.pageID != pageID || context.coordinator.layerID != layer.id ||
+            context.coordinator.toolSettings != settings {
+            host.heldShapes.cancelTracking()
+        }
         context.coordinator.parent = self
         view.contentSize = canvasSize
-        let settings = Coordinator.ToolSettings(tool: session.tool, color: session.color, width: session.width, density: session.density)
         if !context.coordinator.writing && context.coordinator.toolSettings != settings {
             view.tool = session.tool.pencilTool(color: session.inkingColor, width: session.width)
             context.coordinator.toolSettings = settings
@@ -436,6 +461,17 @@ struct InkCanvas: UIViewRepresentable {
         host.isUserInteractionEnabled = view.isUserInteractionEnabled
         let ballpoint = host.ballpoint
         let useBallpoint = view.isUserInteractionEnabled && session.tool == .pen
+        let wantsHeldShapes: Bool
+        switch session.tool {
+        case .pencil, .monoline, .marker, .fountain, .watercolor, .crayon:
+            wantsHeldShapes = view.isUserInteractionEnabled
+        default:
+            wantsHeldShapes = false
+        }
+        if host.heldShapes.isEnabled != wantsHeldShapes {
+            if !wantsHeldShapes { host.heldShapes.cancelTracking() }
+            host.heldShapes.isEnabled = wantsHeldShapes
+        }
         if !useBallpoint || context.coordinator.pageID != pageID || context.coordinator.layerID != layer.id { ballpoint.finish() }
         ballpoint.isHidden = !useBallpoint
         ballpoint.width = session.nominalWidth
@@ -461,6 +497,7 @@ struct InkCanvas: UIViewRepresentable {
             if session?.isActive(pageID: pageID, hostID: hostID) == true { session?.isWriting = false }
         }
         view.alpha = layer.visible ? layer.opacity : 0
+        host.heldShapes.preview.layer.opacity = Float(view.alpha)
         if context.coordinator.layerID != layer.id || context.coordinator.pageID != pageID {
             context.coordinator.loading = true
             view.drawing = layer.drawing
@@ -497,6 +534,7 @@ struct InkCanvas: UIViewRepresentable {
         }
     }
     static func dismantleUIView(_ host: NotebookCanvasHost, coordinator: Coordinator) {
+        host.heldShapes.cancelTracking()
         host.ballpoint.finish()
         host.canvas.delegate = nil
         host.canvas.programmaticChange = nil
@@ -524,7 +562,36 @@ struct InkCanvas: UIViewRepresentable {
         var pageID: UUID
         var loading = false
         var writing = false
+        weak var heldShapes: NativeHeldShapeContact?
+        private var hasHeldShape = false
+        private var nativeGestureRetired = false
         var lastAssignedDrawing: PKDrawing?
+        private var acceptsHeldShape: Bool {
+            guard writing, let live = parent.currentLayer(), live.id == layerID,
+                  !live.isVectorInk, !live.locked, live.visible, !parent.session.readOnly,
+                  parent.session.isActive(pageID: pageID, hostID: parent.hostID) else { return false }
+            return true
+        }
+        func beginHeldShape() -> Bool {
+            guard acceptsHeldShape else { return false }
+            // Suppress the didEnd/didChange callbacks from cancelling PencilKit's freehand draft.
+            hasHeldShape = true
+            return true
+        }
+        func finishHeldShape(_ stroke: PKStroke?, on canvas: NotebookCanvas, baseline: PKDrawing) {
+            guard hasHeldShape else { return }
+            let active = parent.session.isActive(pageID: pageID, hostID: parent.hostID)
+            if acceptsHeldShape, let live = parent.currentLayer() {
+                let base = displaysDrawing(from: live) ? baseline : live.drawing
+                if canvas.drawing != base { canvas.drawing = base }
+                lastAssignedDrawing = base
+                if let stroke { canvas.replaceDrawing(PKDrawing(strokes: base.strokes + [stroke])) }
+            }
+            hasHeldShape = false
+            nativeGestureRetired = true
+            writing = false
+            if active { parent.session.isWriting = false }
+        }
         func displaysDrawing(from layer: InkLayer) -> Bool {
             guard let source = lastModelInk, source.id == layer.id else { return false }
             return source.data == layer.data && source.inkTypes == layer.inkTypes
@@ -554,6 +621,7 @@ struct InkCanvas: UIViewRepresentable {
                                                    name: UIApplication.willResignActiveNotification, object: nil)
         }
         @objc private func flushInterruptedStroke(_ notification: Notification) {
+            heldShapes?.cancelTracking()
             guard writing, parent.session.isActive(pageID: pageID, hostID: parent.hostID),
                   let canvas = parent.session.canvas else { return }
             let drawing = canvas.drawing
@@ -562,17 +630,18 @@ struct InkCanvas: UIViewRepresentable {
             }
         }
         func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
-            guard let live = parent.currentLayer(), live.id == parent.layer.id, !live.isVectorInk,
+            guard !hasHeldShape, let live = parent.currentLayer(), live.id == parent.layer.id, !live.isVectorInk,
                   !parent.session.readOnly, !live.locked, live.visible,
                   parent.session.claim(pageID: parent.pageID, hostID: parent.hostID, layerID: parent.layer.id) else {
                 return
             }
             parent.session.pencilGesture = UUID()
+            nativeGestureRetired = false
             writing = true
             if parent.session.isActive(pageID: parent.pageID, hostID: parent.hostID) { parent.session.canvas = canvasView; parent.session.isWriting = true }
         }
         func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
-            guard writing else { return }
+            guard writing, !hasHeldShape else { return }
             writing = false
             guard parent.session.isActive(pageID: parent.pageID, hostID: parent.hostID) else { return }
             let finished = canvasView.drawing
@@ -583,10 +652,22 @@ struct InkCanvas: UIViewRepresentable {
             // PencilKit presents the active stroke itself. Serializing and
             // validating the whole page between samples stalls that display.
             // A drawing finalized after didEnd still belongs to this gesture.
-            guard !writing, !loading, parent.session.pencilGesture != nil,
+            guard !writing, !loading, (canvasView as? NotebookCanvas)?.isReplacingDrawing != true,
+                  parent.session.pencilGesture != nil,
                   lastAssignedDrawing != canvasView.drawing, parent.session.isActive(pageID: parent.pageID, hostID: parent.hostID),
                   let live = parent.currentLayer(), live.id == parent.layer.id, !live.isVectorInk,
                   !parent.session.readOnly, !live.locked, live.visible else { return }
+            if nativeGestureRetired {
+                // A cancelled PencilKit gesture can deliver its final drawing after our
+                // shape has been saved. Only a fresh PencilKit gesture can author ink.
+                let accepted = displaysDrawing(from: live) ? (lastAssignedDrawing ?? live.drawing) : live.drawing
+                loading = true
+                canvasView.drawing = accepted
+                lastAssignedDrawing = accepted
+                lastModelInk = live
+                loading = false
+                return
+            }
             publish(canvasView.drawing, on: canvasView)
         }
     }

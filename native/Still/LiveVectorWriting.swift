@@ -96,6 +96,12 @@ final class LiveVectorStroke {
         moved = true
     }
 
+    var repaintBounds: CGRect {
+        let extent = path.boundingBoxOfPath.union(CGRect(origin: start, size: .zero))
+        let outset = width + 3
+        return extent.insetBy(dx: -outset, dy: -outset).integral
+    }
+
     func takeDirtyBounds() -> CGRect {
         defer { dirty = .null }
         guard !dirty.isNull else { return .null }

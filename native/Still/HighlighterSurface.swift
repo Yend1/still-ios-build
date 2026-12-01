@@ -34,6 +34,7 @@ final class HighlighterCanvas: UIView {
     private var selected = UUID()
     private let writingBackdrop = VectorWritingBackdrop()
     private var liveStroke: LiveVectorStroke?
+    private let shapeHold = PencilShapeHold()
     private var layerOpacity: CGFloat = 1
     private var assets = FileManager.default.temporaryDirectory
     private var warm = true
@@ -159,6 +160,20 @@ final class HighlighterCanvas: UIView {
         let selected = highlights.filter { selectedIDs.contains($0.id) }
         return selected.isEmpty ? nil : selected.reduce(CGRect.null) { $0.union($1.bounds) }
     }
+    private func makeLiveStroke(at start: CGPoint) -> LiveVectorStroke {
+        let ink = UIColor(red: CGFloat(color.red) / 255, green: CGFloat(color.green) / 255, blue: CGFloat(color.blue) / 255, alpha: 1)
+        return LiveVectorStroke(tool: tool, start: start, width: strokeWidth, color: ink)
+    }
+
+    private func previewShape(_ points: [CGPoint]) {
+        guard let old = liveStroke, let first = points.first, points != draft else { return }
+        let replacement = makeLiveStroke(at: first)
+        for point in points.dropFirst() { replacement.append(point) }
+        draft = points
+        liveStroke = replacement
+        setNeedsDisplay(old.repaintBounds.union(replacement.repaintBounds).intersection(bounds))
+    }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard isUserInteractionEnabled else { return }
         guard touch == nil, let input = touches.first(where: { $0.type == .pencil }) else { return }
@@ -168,17 +183,25 @@ final class HighlighterCanvas: UIView {
         session?.isWriting = true
         if tool == .highlighter || (tool == .lasso && !moving) { draft = [start] }
         if tool == .highlighter {
-            let ink = UIColor(red: CGFloat(color.red) / 255, green: CGFloat(color.green) / 255, blue: CGFloat(color.blue) / 255, alpha: 1)
-            liveStroke = LiveVectorStroke(tool: tool, start: start, width: strokeWidth, color: ink)
+            liveStroke = makeLiveStroke(at: start)
+            shapeHold.begin(at: start, in: self) { [weak self] points in
+                self?.previewShape(points)
+            }
         }
         if tool == .eraser { erase(from: start, to: start) }
         refreshGesture()
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let input = touch, touches.contains(input) else { return }
+        if shapeHold.isSnapped {
+            shapeHold.move(to: input.location(in: self))
+            return
+        }
         for sample in event?.coalescedTouches(for: input) ?? [input] {
             guard touch != nil else { break }
-            update(at: sample.location(in: self))
+            let point = sample.location(in: self)
+            if liveStroke != nil { shapeHold.move(to: point) }
+            update(at: point)
         }
         refreshGesture()
     }
@@ -214,12 +237,14 @@ final class HighlighterCanvas: UIView {
     }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let input = touch, touches.contains(input) else { return }
-        if liveStroke != nil {
+        if liveStroke != nil && !shapeHold.isSnapped {
             for sample in event?.coalescedTouches(for: input) ?? [] where touch != nil {
                 update(at: sample.location(in: self))
             }
         }
-        update(at: input.location(in: self), isFinal: true)
+        let tip = input.location(in: self)
+        if let shape = shapeHold.finish(at: tip) { previewShape(shape) }
+        else { update(at: tip, isFinal: true) }
         guard touch != nil else { return }
         if tool == .highlighter, !draft.isEmpty {
             let new = HighlighterStroke(points: LiveVectorStroke.highlightPoints(draft, width: strokeWidth), width: strokeWidth, color: color)
@@ -237,7 +262,13 @@ final class HighlighterCanvas: UIView {
         guard let touch, touches.contains(touch) else { return }
         cancelGesture()
     }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { cancelGesture() }
+    }
+
     func cancelGesture() {
+        shapeHold.cancel()
         if touch != nil { highlights = before; session?.isWriting = false }
         touch = nil; before = []; draft = []; liveStroke = nil; moving = false; setNeedsDisplay()
     }

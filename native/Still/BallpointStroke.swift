@@ -58,13 +58,15 @@ struct BallpointStroke {
         // a 3.1 pt particle deposited a 2.25 pt line. The preview and picker
         // both express the deposited diameter, so convert only at archive time.
         let particles = path.map { point in
-            let diameter = 1.7 + 0.65 * point.size.width
+            let diameter = Self.particleDiameter(for: point.size.width)
             return PKStrokePoint(location: point.location, timeOffset: point.timeOffset,
                 size: CGSize(width: diameter, height: diameter), opacity: point.opacity, force: point.force,
                 azimuth: point.azimuth, altitude: point.altitude)
         }
         return PKStroke(ink: PKInk(.pen, color: color), path: PKStrokePath(controlPoints: particles, creationDate: Date()))
     }
+
+    static func particleDiameter(for lineWidth: CGFloat) -> CGFloat { 1.7 + 0.65 * lineWidth }
 }
 
 @MainActor final class BallpointCanvas: UIView {
@@ -76,6 +78,8 @@ struct BallpointStroke {
     private var pencil: UITouch?
     private var draft: BallpointStroke?
     private let preview = CALayer()
+    private let hold = PencilShapeHold()
+    private let shapePreview = HeldPencilPreview()
     private var chunk: CAShapeLayer?
     private var outline = CGMutablePath()
 
@@ -86,6 +90,7 @@ struct BallpointStroke {
         isHidden = true
         preview.allowsGroupOpacity = true
         layer.addSublayer(preview)
+        layer.addSublayer(shapePreview.layer)
     }
     required init?(coder: NSCoder) { fatalError("Programmatic input") }
     override func layoutSubviews() {
@@ -98,6 +103,11 @@ struct BallpointStroke {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard pencil == nil, let touch = touches.first(where: { $0.type == .pencil }), beginStroke(time: touch.timestamp) else { return }
         pencil = touch
+        hold.begin(at: touch.preciseLocation(in: self), in: self) { [weak self] points in
+            guard let self, let draft = self.draft else { return }
+            self.preview.isHidden = true
+            self.shapePreview.show(points, in: self, color: draft.color, width: draft.width)
+        }
         append(touch)
     }
     func beginStroke(time: TimeInterval) -> Bool {
@@ -113,7 +123,13 @@ struct BallpointStroke {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let pencil, touches.contains(pencil) else { return }
         for sample in event?.coalescedTouches(for: pencil) ?? [pencil] { append(sample) }
-        finish()
+        if let points = hold.finish(at: pencil.preciseLocation(in: self)), let draft {
+            let stroke = HeldPencilInk.stroke(points, ink: PKInk(.pen, color: draft.color),
+                diameter: BallpointStroke.particleDiameter(for: draft.width))
+            finish(with: stroke)
+        } else {
+            finish()
+        }
     }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let pencil, touches.contains(pencil) else { return }
@@ -121,6 +137,8 @@ struct BallpointStroke {
     }
 
     private func append(_ touch: UITouch) {
+        hold.move(to: touch.preciseLocation(in: self))
+        guard !hold.isSnapped else { return }
         append(at: touch.location(in: self), time: touch.timestamp,
                pressure: BallpointStroke.normalizedPressure(force: touch.force, maximum: touch.maximumPossibleForce),
                azimuth: touch.azimuthAngle(in: self), altitude: touch.altitudeAngle)
@@ -153,14 +171,27 @@ struct BallpointStroke {
     }
 
     func finish() {
-        guard let draft else { return }
+        // Preserve interrupted freehand input. A shape is committed only on Pencil lift.
+        finish(with: hold.isSnapped ? nil : draft?.stroke())
+    }
+
+    private func finish(with stroke: PKStroke?) {
+        guard draft != nil else { return }
+        hold.cancel()
         self.draft = nil
         pencil = nil
-        if let stroke = draft.stroke() { commit?(stroke) }
+        if let stroke { commit?(stroke) }
         preview.sublayers?.forEach { $0.removeFromSuperlayer() }
+        preview.isHidden = false
+        shapePreview.clear()
         chunk = nil
         outline = CGMutablePath()
         end?()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { finish() }
     }
 }
 
