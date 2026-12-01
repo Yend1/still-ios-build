@@ -44,30 +44,48 @@ extension NotebookStore {
 struct CoverPenWidthControl: View {
     let preset: ToolSizePreset
     let select: (ToolSizePreset) -> Void
+    @State private var showingChoices = false
 
     var body: some View {
-        Menu {
-            ForEach(ToolSizePreset.allCases) { size in
-                Button {
-                    select(size)
-                } label: {
-                    if size == preset { Label(size.title, systemImage: "checkmark") }
-                    else { Text(size.title) }
+        if showingChoices {
+            HStack(spacing: 1) {
+                ForEach(ToolSizePreset.allCases) { size in
+                    Button {
+                        select(size)
+                        showingChoices = false
+                    } label: {
+                        widthLabel(size)
+                            .foregroundStyle(size == preset ? Palette.paper : Palette.ink)
+                            .background(size == preset ? Palette.ink : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(size.title)
+                    .accessibilityAddTraits(size == preset ? .isSelected : [])
+                    .accessibilityIdentifier("cover-width-" + size.rawValue)
                 }
-                .accessibilityIdentifier("cover-width-" + size.rawValue)
             }
-        } label: {
-            VStack(spacing: 3) {
-                Capsule()
-                    .frame(width: 18, height: preset == .thin ? 2 : preset == .medium ? 4 : 6)
-                    .rotationEffect(.degrees(-32))
-                    .frame(height: 24)
-                Text(preset.title).font(.caption2)
+        } else {
+            Button {
+                showingChoices = true
+            } label: {
+                widthLabel(preset)
             }
-            .frame(minWidth: 44, minHeight: 44)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Pen thickness")
+            .accessibilityValue(preset.title)
+            .accessibilityIdentifier("cover-pen-thickness")
         }
-        .accessibilityLabel("Pen thickness")
-        .accessibilityValue(preset.title)
-        .accessibilityIdentifier("cover-pen-thickness")
+    }
+
+    private func widthLabel(_ size: ToolSizePreset) -> some View {
+        VStack(spacing: 3) {
+            Capsule()
+                .frame(width: 18, height: size == .thin ? 2 : size == .medium ? 4 : 6)
+                .rotationEffect(.degrees(-32))
+                .frame(height: 24)
+            Text(size.title).font(.caption2).lineLimit(1)
+        }
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
     }
 }

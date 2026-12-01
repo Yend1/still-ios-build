@@ -143,7 +143,8 @@ enum NotebookToolbarTool: Equatable {
                          spreadAnchor: book?.pages.firstIndex(where: { $0.id == spreadNavigation.anchor }) ?? index,
                          divisions: divisionFrames(geo), addPartner: addSpreadPartner, turnPage: turn, stickyPeel: stickyPeel,
                          stickyInputEnabled: automaticCaptureAllowed && !navigationBusy && toolPalette == nil,
-                         stickyControlFrames: toolsHidden ? [toggleFrame] : [toggleFrame, paletteFrame])
+                         stickyControlFrames: toolsHidden ? [toggleFrame] : [toggleFrame, paletteFrame],
+                         stickyToolbarVisible: !toolsHidden)
                     .ignoresSafeArea(.container)
                     .allowsHitTesting(!recognizing)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

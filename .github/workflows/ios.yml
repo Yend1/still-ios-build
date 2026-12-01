@@ -74,8 +74,8 @@ jobs:
             test_args+=(-only-testing:StillFocusedTests/ShredderRunTests -only-testing:StillFocusedTests/ShredderStoreTests
                        -only-testing:StillFocusedTests/ShredderBinTests -only-testing:StillFocusedUITests/ShredderJourneyTests)
           elif [[ "${{ inputs.task }}" == cover-* ]]; then
-            test_args+=(-only-testing:StillFocusedTests/RecentClosedNotesTests -only-testing:StillFocusedUITests/ClosedStickyShelfJourneyTests -only-testing:StillFocusedUITests/ClosedCoverPenJourneyTests
-                       -only-testing:StillFocusedUITests/ShredderJourneyTests)
+            test_args+=(-only-testing:StillFocusedTests/RecentClosedNotesTests -only-testing:StillFocusedUITests/ClosedStickyShelfJourneyTests
+                       -only-testing:StillFocusedUITests/ClosedCoverPenJourneyTests)
           elif [[ "${{ inputs.task }}" == ink-* ]]; then
             test_args+=(-only-testing:StillFocusedTests/HeldInkShapeTests -only-testing:StillFocusedTests/PencilShapeHoldTests
                        -only-testing:StillFocusedTests/RecentClosedNotesTests -only-testing:StillFocusedTests/CoverPenSettingsTests

@@ -156,21 +156,19 @@ import UIKit.UIGestureRecognizerSubclass
         if !isTurning && !isWriting { applyRememberedDensity() }
     } }
     var inputAccessibilityValue: String {
-        #if DEBUG && targetEnvironment(simulator)
-        if !coverInputTrace.isEmpty { return coverInputTrace.joined(separator: " / ") }
-        #endif
-        return isWriting ? "Writing" : isTurning ? "Turning page" : ""
+        isWriting ? "Writing" : isTurning ? "Turning page" : ""
     }
     #if DEBUG && targetEnvironment(simulator)
-    @Published private var coverInputTrace: [String] = []
+    private var coverInputTrace: [String] = []
+    fileprivate weak var coverTraceProbe: UIView?
     #endif
     fileprivate func recordCoverInput(_ event: String) {
         #if DEBUG && targetEnvironment(simulator)
         guard ProcessInfo.processInfo.arguments.contains("--focused-closed-sticky-tests") else { return }
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.coverInputTrace = Array((self.coverInputTrace + [event]).suffix(12))
-        }
+        // Observing this diagnostic as SwiftUI state would rebuild a native
+        // toolbar menu during an ordinary tap, even when the gesture refused it.
+        coverInputTrace = Array((coverInputTrace + [event]).suffix(12))
+        coverTraceProbe?.accessibilityValue = coverInputTrace.joined(separator: " / ")
         #endif
     }
     func recordInputEvent(_ event: String) {
@@ -1056,6 +1054,7 @@ struct CurlBook: UIViewControllerRepresentable {
     var stickyPeel: ((StickyPeelEvent) -> Void)? = nil
     var stickyInputEnabled = true
     var stickyControlFrames: [CGRect] = []
+    var stickyToolbarVisible = false
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIViewController(context: Context) -> UIPageViewController {
@@ -1084,6 +1083,16 @@ struct CurlBook: UIViewControllerRepresentable {
             let mount = CoverWindowMount(frame: .zero)
             mount.isUserInteractionEnabled = false
             mount.accessibilityElementsHidden = true
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("--focused-closed-sticky-tests") {
+                mount.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+                mount.isAccessibilityElement = true
+                mount.accessibilityElementsHidden = false
+                mount.accessibilityIdentifier = "focused-cover-input-trace"
+                mount.accessibilityLabel = "Cover input trace"
+                session.coverTraceProbe = mount
+            }
+            #endif
             mount.windowChanged = { [weak coordinator = context.coordinator, weak controller] window in
                 guard let coordinator, let controller else { return }
                 coordinator.mountCoverInput(on: controller, in: window)
@@ -1483,8 +1492,11 @@ struct CurlBook: UIViewControllerRepresentable {
                 }
                 let point = touch.location(in: sheet)
                 let control = parent.stickyControlFrames.contains(where: { $0.contains(point) })
-                guard sheet.bounds.contains(point), !control else {
-                    parent.session.recordCoverInput("outside \(Int(point.x)),\(Int(point.y)) control:\(control)")
+                // A system menu can cover the writing area beyond the toolbar
+                // itself. A touch in that presentation belongs to its controls.
+                let overlay = parent.stickyToolbarVisible && touch.view?.isDescendant(of: sheet) != true
+                guard sheet.bounds.contains(point), !control, !overlay else {
+                    parent.session.recordCoverInput("outside \(Int(point.x)),\(Int(point.y)) control:\(control) overlay:\(overlay)")
                     return false
                 }
                 // A PencilKit/SwiftUI input view can itself be represented by

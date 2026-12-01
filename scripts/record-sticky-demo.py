@@ -22,8 +22,11 @@ def export_movie(raw, output, crop, capture_start, events, orientation):
     # Some VFR recordings hold their final frame longer than wall time. Verify
     # the actual display changes and keep both transitions inside the excerpt.
     start = max(0, pink - 2.5)
-    filters = ["fps=30", f"trim=start={start:.3f}", "setpts=PTS-STARTPTS"]
-    length = min(settled, reopened + 1.45) - start
+    filters = ["fps=30:eof_action=pass", "tpad=stop_mode=clone:stop_duration=1",
+               f"trim=start={start:.3f}", "setpts=PTS-STARTPTS"]
+    # XCTest may finish the recording almost immediately after the returned
+    # paper appears. Hold that last genuine frame long enough to read the note.
+    length = max(min(settled, reopened + 1.55), reopened + 1.15) - start
     # XCUITest may wait for accessibility to settle between gestures. Omit only
     # that stationary interval while preserving the recorded motion at full speed.
     if length > 10:
@@ -50,7 +53,7 @@ def export_movie(raw, output, crop, capture_start, events, orientation):
 
 
 def note_switch_times(movie, crop=None):
-    filter_chain = (crop + "," if crop else "") + "fps=8,scale=32:40"
+    filter_chain = (crop + "," if crop else "") + "fps=8:eof_action=pass,tpad=stop_mode=clone:stop_duration=1,scale=32:40"
     frames = subprocess.check_output(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(movie), "-vf",
                                       filter_chain, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
     # Both covers place these samples inside the writing card. The fixture starts
