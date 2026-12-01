@@ -25,8 +25,10 @@ enum FocusedNotebookFixture {
             var firstPage = NotePage.devicePaper(.ruled)
             if shredderLibrary { firstPage.text = "Weekend list\nPick up envelopes\nReturn library books" }
             let source = Notebook(id: runID, title: "Index", pages: [firstPage, .devicePaper(.ruled)])
+            var projectPage = NotePage.devicePaper(.ruled)
+            if shredderLibrary { projectPage.text = "Garden plan\nMeasure the beds\nOrder seeds" }
             let target = Notebook(title: "Project notes", lastPage: 1,
-                                  pages: [.devicePaper(.ruled), .devicePaper(.ruled), .devicePaper(.ruled)])
+                                  pages: [projectPage, .devicePaper(.ruled), .devicePaper(.ruled)])
             store.library = Library(notebooks: [source, target], folders: [], folderNodes: [])
             store.saveNow()
         }

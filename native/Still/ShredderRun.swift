@@ -69,7 +69,11 @@ struct MarkedPaperStack: Identifiable {
         image = paperImage(item, longestEdge: 880)
         let nextGroup = stacks.count > 1 ? stacks.firstIndex { $0.id == stack?.id }.map { stacks[($0 + 1) % stacks.count] } : nil
         nextStackImage = paperImage(nextGroup?.first, longestEdge: 235)
-        nextImage = paperImage(stack?.pages.dropFirst().first, longestEdge: 235) ?? nextStackImage
+        if let nextSheet = stack?.pages.dropFirst().first {
+            nextImage = paperImage(nextSheet, longestEdge: 235)
+        } else {
+            nextImage = nextStackImage
+        }
     }
 
     private func paperImage(_ item: ShredQueueItem?, longestEdge: CGFloat) -> UIImage? {

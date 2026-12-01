@@ -59,8 +59,20 @@ enum LibrarySyncMerge {
         let originalBooks = Dictionary(uniqueKeysWithValues: base.notebooks.map { ($0.id, $0) })
         let localBooks = Dictionary(uniqueKeysWithValues: local.notebooks.map { ($0.id, $0) })
         let remoteBooks = Dictionary(uniqueKeysWithValues: remote.notebooks.map { ($0.id, $0) })
+        let initialHistory = base.shredder ?? ShredderLedger()
+        let localHistory = local.shredder ?? ShredderLedger()
+        let remoteHistory = remote.shredder ?? ShredderLedger()
+        let differentHistories = localHistory != remoteHistory
+        var remoteHistoryIDs = Set<UUID>()
         var books: [Notebook] = []
         for id in orderedIDs(originalBooks, localBooks, remoteBooks) {
+            if differentHistories {
+                let before = initialHistory.contents(of: id), here = localHistory.contents(of: id), there = remoteHistory.contents(of: id)
+                if here == before { remoteHistoryIDs.insert(id) }
+                else if there != before && there != here {
+                    conflicts.append(Conflict(notebookID: id, detail: "Shredder history changed on both devices. Keep both notebooks for review."))
+                }
+            }
             let original = originalBooks[id], ours = localBooks[id], theirs = remoteBooks[id]
             if let original {
                 guard let ours, let theirs else {
@@ -82,6 +94,11 @@ enum LibrarySyncMerge {
             }
         }
         guard conflicts.isEmpty else { return Result(conflicts: conflicts) }
+        if !remoteHistoryIDs.isEmpty {
+            var combined = localHistory
+            combined.replaceBooks(remoteHistoryIDs, from: remoteHistory)
+            merged.shredder = combined.isEmpty ? nil : combined
+        }
         merged.folderNodes = folders
         merged.deletedFolderIDs = Array(Set(base.deletedFolderIDs ?? [])
             .union(local.deletedFolderIDs ?? []).union(remote.deletedFolderIDs ?? []))
@@ -104,7 +121,7 @@ enum LibrarySyncMerge {
         guard library.version == Library.currentVersion, library.folderNodes != nil,
               Set(library.notebooks.map(\.id)).count == library.notebooks.count,
               library.notebooks.allSatisfy({ !$0.pages.isEmpty && Set($0.pages.map(\.id)).count == $0.pages.count }) else { return false }
-        do { try library.validateFolders(); return true } catch { return false }
+        do { try library.validateFolders(); try library.validateShredder(); return true } catch { return false }
     }
 
     private static func orderedIDs<T>(_ a: [UUID: T], _ b: [UUID: T], _ c: [UUID: T]) -> [UUID] {

@@ -27,6 +27,8 @@ enum SyncKeepBoth {
         let books = Dictionary(uniqueKeysWithValues: library.notebooks.map { ($0.id, $0) })
         let firstIncoming = library.notebooks.count
         var copyIDs: [UUID: NotebookCopyIDs] = [:]
+        let ours = library.shredder ?? ShredderLedger(), theirs = incoming.shredder ?? ShredderLedger()
+        var notebooksForHistory: [Notebook] = [], copiesForHistory: [Notebook] = []
         for original in incoming.notebooks {
             var copy = original
             if let folder = original.folderID {
@@ -37,12 +39,30 @@ enum SyncKeepBoth {
                 var a = current, b = copy
                 a.lastPage = 0; b.lastPage = 0; a.modifiedAt = b.modifiedAt
                 a.folder = nil; b.folder = nil
-                if a == b { continue }
+                if a == b {
+                    let existingHistory = ours.contents(of: current.id), incomingHistory = theirs.contents(of: original.id)
+                    if existingHistory == incomingHistory || incomingHistory.isEmpty { continue }
+                    if existingHistory.isEmpty {
+                        notebooksForHistory.append(original); copiesForHistory.append(current)
+                        continue
+                    }
+                }
                 copyIDs[original.id] = copy.renewIdentity()
                 copy.title += " (other version)"
             }
             copy.lastPage = 0
             library.notebooks.append(copy)
+            notebooksForHistory.append(original); copiesForHistory.append(copy)
+        }
+        if !theirs.isEmpty && !copiesForHistory.isEmpty {
+            let ids = Set(notebooksForHistory.map(\.id))
+            var subset = incoming
+            subset.notebooks = notebooksForHistory
+            var selected = ShredderLedger()
+            selected.replaceBooks(ids, from: theirs)
+            subset.shredder = selected
+            let identityAssets = Dictionary(uniqueKeysWithValues: remote.assets.keys.map { ($0, $0) })
+            try library.importShredder(from: subset, copies: copiesForHistory, assets: identityAssets)
         }
         if !copyIDs.isEmpty {
             for i in firstIncoming..<library.notebooks.count {

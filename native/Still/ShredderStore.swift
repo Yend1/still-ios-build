@@ -24,14 +24,14 @@ struct ShredBinEntry: Identifiable, Equatable {
     var seed: UInt64 { ShredderLedger.seed(pageID) }
 }
 
-struct ShredderLedger: Codable {
-    struct Mark: Codable {
+struct ShredderLedger: Codable, Equatable {
+    struct Mark: Codable, Equatable {
         var bookID: UUID
         var pageID: UUID
         var number: Int
         var bundleID: UUID?
     }
-    struct Record: Codable {
+    struct Record: Codable, Equatable {
         var bookID: UUID
         var original: NotePage
         var pageNumber: Int
@@ -46,6 +46,16 @@ struct ShredderLedger: Codable {
     }
     var marks: [Mark] = []
     var records: [Record] = []
+    var isEmpty: Bool { marks.isEmpty && records.isEmpty }
+    func contents(of bookID: UUID) -> Self {
+        Self(marks: marks.filter { $0.bookID == bookID }, records: records.filter { $0.bookID == bookID })
+    }
+    mutating func replaceBooks(_ ids: Set<UUID>, from incoming: Self) {
+        marks.removeAll { ids.contains($0.bookID) }
+        records.removeAll { ids.contains($0.bookID) }
+        marks += incoming.marks.filter { ids.contains($0.bookID) }
+        records += incoming.records.filter { ids.contains($0.bookID) }
+    }
     static func seed(_ id: UUID) -> UInt64 {
         id.uuidString.utf8.reduce(14_695_981_039_346_656_037) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 }
     }
@@ -83,7 +93,7 @@ extension Library {
             var pages: [UUID: UUID] = [:]
             for (a, b) in zip(old.pages, new.pages) { pages[a.id] = b.id }
             for record in incoming.records where record.bookID == old.id && pages[record.original.id] == nil {
-                pages[record.original.id] = UUID()
+                pages[record.original.id] = old.id == new.id ? record.original.id : UUID()
             }
             identities[old.id] = NotebookCopyIDs(notebookID: new.id, pages: pages)
         }

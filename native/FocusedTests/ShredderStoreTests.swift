@@ -16,6 +16,33 @@ import XCTest
         return PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: points, creationDate: Date()))
     }
 
+    func testDivergentSyncKeepsRemoteMarksAndCopiesConflictingNotebookQueues() throws {
+        let book = Notebook(title: "Two sheets", pages: [NotePage(), NotePage()])
+        let other = Notebook(title: "Third sheet", pages: [NotePage()])
+        var base = Library(notebooks: [book, other])
+        try base.prepareFolders()
+        var local = base, remote = base
+        let left = ShredderLedger.Mark(bookID: book.id, pageID: book.pages[0].id, number: 1)
+        let right = ShredderLedger.Mark(bookID: book.id, pageID: book.pages[1].id, number: 2)
+        let independent = ShredderLedger.Mark(bookID: other.id, pageID: other.pages[0].id, number: 1)
+        local.shredder = .init(marks: [left])
+        remote.shredder = .init(marks: [independent])
+        let joined = try XCTUnwrap(LibrarySyncMerge.merge(base: base, local: local, remote: remote).library)
+        XCTAssertEqual(joined.shredder?.marks, [left, independent])
+        remote.shredder = .init(marks: [right])
+        XCTAssertNil(LibrarySyncMerge.merge(base: base, local: local, remote: remote).library)
+        func snapshot(_ value: Library) throws -> SyncSnapshot.Validated {
+            let prepared = try SyncSnapshot.prepare(library: value, assets: [:], deviceID: UUID(), sequence: 1, parentSnapshot: nil)
+            return try SyncSnapshot.decode(prepared.manifestData, expectedID: prepared.id) { prepared.blobs[$0] }
+        }
+        let kept = try SyncKeepBoth.prepare(local: snapshot(local), remote: snapshot(remote), deviceID: UUID())
+        let combined = try SyncSnapshot.decode(kept.manifestData, expectedID: kept.id) { kept.blobs[$0] }.manifest.library
+        let copy = try XCTUnwrap(combined.notebooks.first { $0.id != book.id && $0.id != other.id })
+        XCTAssertEqual(combined.shredder?.marks.first, left)
+        XCTAssertEqual(combined.shredder?.marks.last?.bookID, copy.id)
+        XCTAssertEqual(combined.shredder?.marks.last?.pageID, copy.pages[1].id)
+    }
+
     func testPartialTrimsEditableInkAndSurvivesRelaunchAndBackupCopy() throws {
         let store = NotebookStore(root: root, seed: false)
         var page = NotePage(paper: .blank)

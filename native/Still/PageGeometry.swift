@@ -57,7 +57,7 @@ extension NotePage {
     // Invalid imported geometry is rejected by validation. A display fallback
     // avoids allocating an unbounded bitmap if damaged local data is encountered.
     var canvas: PageGeometry { geometry?.isValid == true ? geometry! : .legacy }
-    var textRect: CGRect { CGRect(x: 72, y: 90, width: canvas.size.width - 144, height: canvas.size.height - 164) }
+    var textRect: CGRect { CGRect(x: 72, y: 90, width: canvas.size.width - 144, height: max(0, canvas.size.height - 164)) }
     var canAdoptViewport: Bool {
         geometry == nil && text.isEmpty && recognizedText.isEmpty && sourceText == nil
             && background == nil && pdf == nil && referenceArtwork == nil && textLayout == nil
