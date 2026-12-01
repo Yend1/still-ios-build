@@ -133,12 +133,10 @@ import XCTest
         let shelf = app.descendants(matching: .any)["closed-sticky-recents"].firstMatch
         let visible = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "closed-recent-"))
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            let recentBounds = shelf.frame.insetBy(dx: -2, dy: -2)
-            return card.exists && shelf.exists && visible.count >= 3 && bounds.insetBy(dx: -2, dy: -2).contains(card.frame) &&
-                bounds.insetBy(dx: -2, dy: -2).contains(shelf.frame) && card.frame.height > 2 * shelf.frame.height &&
-                card.frame.maxY <= shelf.frame.minY + 2 && (0..<3).allSatisfy { index in
+            let edges = bounds.insetBy(dx: -1, dy: -1)
+            return card.exists && shelf.exists && visible.count >= 3 && (0..<3).allSatisfy { index in
                     let item = visible.element(boundBy: index)
-                    return item.isHittable && recentBounds.contains(item.frame)
+                    return item.isHittable && edges.contains(item.frame)
                 }
         }, object: nil)
         let result = XCTWaiter.wait(for: [ready], timeout: 8)
@@ -153,15 +151,18 @@ import XCTest
         defer { continueAfterFailure = previous }
         let card = app.descendants(matching: .any)["closed-sticky-top"].firstMatch
         let shelf = app.descendants(matching: .any)["closed-sticky-recents"].firstMatch
-        let thumbnail = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "closed-recent-")).firstMatch
+        let visible = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "closed-recent-"))
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            let edges = bounds.insetBy(dx: -2, dy: -2)
-            return bounds.width > bounds.height && card.exists && shelf.exists && thumbnail.isHittable &&
-                edges.contains(card.frame) && edges.contains(shelf.frame) && edges.contains(thumbnail.frame) &&
-                card.frame.maxX <= shelf.frame.minX + 2
+            let edges = bounds.insetBy(dx: -1, dy: -1)
+            return bounds.width > bounds.height && card.exists && shelf.exists && visible.count >= 3 &&
+                (0..<3).allSatisfy { index in
+                    let thumbnail = visible.element(boundBy: index)
+                    return thumbnail.isHittable && edges.contains(thumbnail.frame)
+                }
         }, object: nil)
         let result = XCTWaiter.wait(for: [ready], timeout: 8)
-        recordLayout(app: app, viewport: bounds, card: card, shelf: shelf, thumbnails: [thumbnail], portrait: false)
+        recordLayout(app: app, viewport: bounds, card: card, shelf: shelf,
+                     thumbnails: Array(visible.allElementsBoundByIndex.prefix(3)), portrait: false)
         XCTAssertEqual(result, .completed, app.debugDescription)
     }
 
@@ -173,17 +174,39 @@ import XCTest
         let left = card.frame.minX - viewport.minX, right = viewport.maxX - card.frame.maxX
         var report = "Screen \(app.frame)\nViewport \(viewport)\nWriting card \(card.frame)\nShelf \(shelf.frame)\nSide margins \(left), \(right)\n"
         let pixels = ClosedNotePixels(image: screenshot.image, screen: app.frame)
-        if portrait, let margins = pixels?.paperMargins(in: viewport, at: card.frame.midY) {
-            report += "Visible yellow paper margins \(margins.0), \(margins.1) points\n"
-            XCTAssertEqual(margins.0, margins.1, accuracy: max(4, viewport.width * 0.025), report)
+        if let paper = pixels?.writingPaper() {
+            let leftPaperMargin = paper.minX - viewport.minX, rightPaperMargin = viewport.maxX - paper.maxX
+            report += "Visible yellow paper \(paper), margins \(leftPaperMargin), \(rightPaperMargin) points\n"
+            XCTAssertTrue(viewport.insetBy(dx: 1, dy: 1).contains(paper), report)
+            if portrait {
+                XCTAssertEqual(leftPaperMargin, rightPaperMargin, accuracy: max(4, viewport.width * 0.025), report)
+                XCTAssertTrue(entries.allSatisfy { paper.maxY < $0.1.minY && paper.height > 2 * $0.1.height }, report)
+            } else {
+                XCTAssertTrue(entries.allSatisfy { paper.maxX < $0.1.minX }, report)
+            }
+        } else {
+            XCTFail("No yellow writing paper found in the screenshot. \(report)")
         }
+        var previews: [CGRect] = []
         for (title, rect) in entries {
             let ink = pixels?.inkPixels(in: rect.insetBy(dx: rect.width * 0.08, dy: rect.height * 0.08)) ?? 0
             report += "\(title): \(rect), dark ink samples \(ink)\n"
             XCTAssertGreaterThan(ink, 1, "Missing preview ink in \(title) at \(rect)")
+            if let paper = pixels?.thumbnailPaper(title, in: rect) {
+                previews.append(paper)
+                report += "Preview paper \(paper)\n"
+                XCTAssertTrue(viewport.insetBy(dx: 1, dy: 1).contains(paper), report)
+            }
+        }
+        XCTAssertEqual(previews.count, 3, report)
+        if let first = previews.first {
+            for preview in previews.dropFirst() {
+                // One button's AX frame can include only the visible portion of a clipped scroll item.
+                XCTAssertEqual(preview.height, first.height, accuracy: 2, report)
+                XCTAssertEqual(preview.width, first.width, accuracy: 2, report)
+            }
         }
         attachText(report, name: "\(orientation) cover layout and visible ink")
-        if portrait { XCTAssertEqual(left, right, accuracy: max(4, viewport.width * 0.025), report) }
     }
 
     private func capture(_ screenshot: XCUIScreenshot, named name: String, frame: CGRect) {
@@ -236,19 +259,36 @@ private struct ClosedNotePixels {
     private func x(_ point: CGFloat) -> Int { min(width - 1, max(0, Int((point - screen.minX) / screen.width * CGFloat(width)))) }
     private func y(_ point: CGFloat) -> Int { min(height - 1, max(0, Int((point - screen.minY) / screen.height * CGFloat(height)))) }
 
-    func paperMargins(in viewport: CGRect, at row: CGFloat) -> (CGFloat, CGFloat)? {
-        let left = x(viewport.minX), right = x(viewport.maxX), rowOffset = y(row) * width
-        var first: Int?, last: Int?
-        for column in left...right {
-            let i = (rowOffset + column) * 4
-            if Int(bytes[i]) > 145, Int(bytes[i + 1]) > 125, Int(bytes[i + 1]) - Int(bytes[i + 2]) > 35 {
-                if first == nil { first = column }
-                last = column
+    func writingPaper() -> CGRect? {
+        coloredBounds(in: screen) { r, g, b in r > 155 && r >= g && g > 135 && g - b > 42 }
+    }
+
+    func thumbnailPaper(_ title: String, in rect: CGRect) -> CGRect? {
+        switch title {
+        case "Trail sketch": return coloredBounds(in: rect) { r, g, b in g > r + 14 && g > b + 20 }
+        case "Call at three": return coloredBounds(in: rect) { r, g, b in r > g + 35 && r > b + 20 }
+        case "Paper plane": return coloredBounds(in: rect) { r, g, b in b > r + 20 && g > r + 15 }
+        default: return nil
+        }
+    }
+
+    private func coloredBounds(in rect: CGRect, matches: (Int, Int, Int) -> Bool) -> CGRect? {
+        guard rect.width > 0, rect.height > 0 else { return nil }
+        var minX = width, minY = height, maxX = -1, maxY = -1
+        for row in stride(from: y(rect.minY), through: y(rect.maxY), by: 2) {
+            for column in stride(from: x(rect.minX), through: x(rect.maxX), by: 2) {
+                let i = (row * width + column) * 4
+                let r = Int(bytes[i]), g = Int(bytes[i + 1]), b = Int(bytes[i + 2])
+                if matches(r, g, b) {
+                    minX = min(minX, column); maxX = max(maxX, column)
+                    minY = min(minY, row); maxY = max(maxY, row)
+                }
             }
         }
-        guard let first, let last else { return nil }
-        let scale = screen.width / CGFloat(width)
-        return (CGFloat(first - left) * scale, CGFloat(right - last) * scale)
+        guard maxX >= minX, maxY >= minY else { return nil }
+        let sx = screen.width / CGFloat(width), sy = screen.height / CGFloat(height)
+        return CGRect(x: screen.minX + CGFloat(minX) * sx, y: screen.minY + CGFloat(minY) * sy,
+                      width: CGFloat(maxX - minX + 1) * sx, height: CGFloat(maxY - minY + 1) * sy)
     }
 
     func inkPixels(in rect: CGRect) -> Int {

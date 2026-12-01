@@ -29,6 +29,7 @@ import XCTest
             let preview = ClosedStickyThumbnail(page: page, stock: "#FFFFFF", assets: root, warm: false)
                     .frame(width: size.width, height: size.height).clipped()
             let host = UIHostingController(rootView: preview)
+            host.safeAreaRegions = []
             let window = UIWindow(frame: bounds)
             let parent = UIViewController()
             window.rootViewController = parent

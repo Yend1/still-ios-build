@@ -96,19 +96,22 @@ struct ClosedStickyStack: View {
             let size = geometry.size
             let inset = min(20, max(10, size.width * 0.042))
             let compact = size.width > size.height
+            let topInset: CGFloat = 22
+            let bottomInset: CGFloat = compact ? 12 : 8
+            let contentHeight = max(1, size.height - topInset - bottomInset)
             let shelfWidth = compact ? min(size.width * 0.34, size.height * 0.80) : size.width - inset * 2
             let recent = store.recentClosedNotes
             Group {
                 if compact {
                     HStack(spacing: inset * 1.3) {
                         activeCard
-                        recentShelf(recent, width: shelfWidth, height: size.height - 32, vertical: true)
+                        recentShelf(recent, width: shelfWidth, height: contentHeight, vertical: true)
                             .frame(width: shelfWidth)
                     }
                 } else {
                     let gap = max(14, min(28, size.height * 0.035))
                     let shelfHeight = max(shelfLabelHeight + 38, min(shelfWidth * 0.47, size.height * 0.29))
-                    let heroHeight = max(1, min(shelfWidth * 1.12, size.height - 16 - gap - shelfHeight))
+                    let heroHeight = max(1, min(shelfWidth * 1.12, contentHeight - gap - shelfHeight))
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
                         activeCard.frame(height: heroHeight)
@@ -120,7 +123,8 @@ struct ClosedStickyStack: View {
                 }
             }
             .padding(.horizontal, inset)
-            .padding(.vertical, compact ? 12 : 8)
+            .padding(.top, topInset)
+            .padding(.bottom, bottomInset)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .ignoresSafeArea(.container, edges: .horizontal)
@@ -158,7 +162,9 @@ struct ClosedStickyStack: View {
 
     private func recentShelf(_ notes: [Notebook], width: CGFloat, height: CGFloat, vertical: Bool) -> some View {
         let gap: CGFloat = 9
-        let itemWidth = vertical ? min(width * 0.77, height * 0.40) : max(1, (width - gap * 2) / 3)
+        // Allow for the heading, the padding around the tape and two inter-note gaps.
+        let railItemHeight = max(1, (height - shelfLabelHeight - 10 - 10 - 24) / 3)
+        let itemWidth = vertical ? min(width * 0.77, railItemHeight / 0.83) : max(1, (width - gap * 2) / 3)
         let itemHeight = vertical ? itemWidth * 0.83 : min(itemWidth * 1.18, max(1, height - shelfLabelHeight - 20))
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
