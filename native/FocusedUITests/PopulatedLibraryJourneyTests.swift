@@ -41,9 +41,10 @@ import XCTest
         for visit in ["Open notebook", "Reopen notebook"] {
             record(visit) {
                 book.tap()
-                let canvas = app.descendants(matching: .any)["pencilkit-canvas"].firstMatch
+                let canvas = app.descendants(matching: .any)["fineliner-canvas"].firstMatch
                 XCTAssertTrue(canvas.waitForExistence(timeout: 12))
                 XCTAssertGreaterThan(canvas.frame.width, 100)
+                XCTAssertEqual(canvas.value as? String, "1 fineliner strokes")
             }
             showTools(in: app)
             record("Back to notebooks after " + visit.lowercased()) {

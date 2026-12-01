@@ -58,30 +58,49 @@ import XCTest
 
         // UIHostingController exercises the same proposed card size and clipping as the cover.
         // The cached portrait bitmap is 225 x 300 pt, much larger than either shelf card.
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = try XCTUnwrap(scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)
+        let window = UIWindow(windowScene: scene)
+        let parent = UIViewController()
+        window.rootViewController = parent
+        window.frame = scene.coordinateSpace.bounds
+        window.isHidden = false
+        window.layoutIfNeeded()
+        defer { window.isHidden = true }
         for size in [CGSize(width: 110, height: 123), CGSize(width: 98, height: 76)] {
             let bounds = CGRect(origin: .zero, size: size)
             let preview = ClosedStickyThumbnail(page: page, stock: "#FFFFFF", assets: root, warm: false)
                     .frame(width: size.width, height: size.height).clipped()
             let host = UIHostingController(rootView: preview)
             host.safeAreaRegions = []
-            let window = UIWindow(frame: bounds)
-            let parent = UIViewController()
-            window.rootViewController = parent
-            window.isHidden = false
-            defer { window.isHidden = true }
             parent.addChild(host)
             host.view.frame = bounds
             parent.view.addSubview(host.view)
             host.didMove(toParent: parent)
+            defer {
+                host.willMove(toParent: nil)
+                host.view.removeFromSuperview()
+                host.removeFromParent()
+            }
             host.view.setNeedsLayout()
             host.view.layoutIfNeeded()
-            func ready(_ view: UIView) -> Bool {
-                if let thumbnail = view as? ClosedStickyThumbnail.Thumbnail { return thumbnail.imageView.image != nil }
-                return view.subviews.contains(where: ready)
+            func mountedThumbnail(in view: UIView) -> ClosedStickyThumbnail.Thumbnail? {
+                if let thumbnail = view as? ClosedStickyThumbnail.Thumbnail { return thumbnail }
+                for child in view.subviews {
+                    if let thumbnail = mountedThumbnail(in: child) { return thumbnail }
+                }
+                return nil
             }
             let deadline = ContinuousClock.now + .seconds(5)
-            while !ready(host.view), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
-            XCTAssertTrue(ready(host.view), "The shelf did not display its rendered thumbnail")
+            while mountedThumbnail(in: host.view) == nil, ContinuousClock.now < deadline {
+                host.view.layoutIfNeeded()
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let thumbnail = try XCTUnwrap(mountedThumbnail(in: host.view), "SwiftUI did not mount the shelf card at \(size)")
+            let load = try XCTUnwrap(thumbnail.load, "The mounted shelf card never requested its ink")
+            await load.value
+            _ = try XCTUnwrap(thumbnail.imageView.image, "The shelf card did not receive its rasterized ink")
+            XCTAssertEqual(thumbnail.bounds.size, size)
             let format = UIGraphicsImageRendererFormat()
             format.scale = 2
             let rendered = UIGraphicsImageRenderer(size: size, format: format).image { renderer in

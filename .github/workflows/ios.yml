@@ -6,7 +6,7 @@ on:
       task:
         description: Build the installer, run the simulator checks, or do both
         type: choice
-        options: [both, installer, tests, reader-tests, ink-update, ink-tests, shred-update, shred-tests, cover-update, cover-tests]
+        options: [both, installer, tests, reader-tests, ink-update, ink-tests, shred-update, shred-tests, cover-update, cover-tests, navigation-tests]
         default: both
 permissions:
   contents: read
@@ -46,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(inputs.task == 'reader-tests' && '["reader"]' || (startsWith(inputs.task, 'ink-') || startsWith(inputs.task, 'shred-') || startsWith(inputs.task, 'cover-')) && '["notebook"]' || '["notebook","reader"]') }}
+        suite: ${{ fromJSON(inputs.task == 'reader-tests' && '["reader"]' || (startsWith(inputs.task, 'ink-') || startsWith(inputs.task, 'shred-') || startsWith(inputs.task, 'cover-') || inputs.task == 'navigation-tests') && '["notebook"]' || '["notebook","reader"]') }}
     runs-on: xcode-27
     timeout-minutes: ${{ startsWith(inputs.task, 'cover-') && 60 || 40 }}
     steps:
@@ -70,6 +70,10 @@ jobs:
           test_args=()
           if [[ "${{ matrix.suite }}" == reader ]]; then
             test_args+=(-only-testing:StillFocusedUITests/ReaderLandscapeJourneyTests)
+          elif [[ "${{ inputs.task }}" == navigation-tests ]]; then
+            test_args+=(-only-testing:StillFocusedTests/RecentClosedNotesTests/testThumbnailFitsPageAndShowsPencilFinelinerAndHighlightAtTheirPageCoordinates
+                       -only-testing:StillFocusedUITests/PopulatedLibraryJourneyTests -only-testing:StillFocusedTests/ShredderRunTests
+                       -only-testing:StillFocusedTests/NotebookNavigationPerformanceTests)
           elif [[ "${{ inputs.task }}" == shred-* ]]; then
             test_args+=(-only-testing:StillFocusedTests/ShredderRunTests -only-testing:StillFocusedTests/ShredderStoreTests
                        -only-testing:StillFocusedTests/ShredderBinTests -only-testing:StillFocusedUITests/ShredderJourneyTests)

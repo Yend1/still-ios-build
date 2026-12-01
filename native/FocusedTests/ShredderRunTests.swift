@@ -98,6 +98,35 @@ import XCTest
         XCTAssertTrue(prepared.files.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
     }
 
+    func testRealFeedCheckpointIsWrittenBeforeStoppingTheMotor() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = NotebookStore(root: root, seed: false)
+        let page = NotePage(geometry: PageGeometry(width: 256, height: 320))
+        let book = Notebook(pages: [page])
+        store.library = Library(notebooks: [book])
+        store.library.preferences.haptics = false
+        try store.markForShredding(bookID: book.id, pageID: page.id)
+        let run = ShredderRun()
+        run.open(store); run.placeInSlot(); run.toggleMotor()
+        defer { run.suspend() }
+        run.advance(seconds: 1.25)
+        let deadline = Date().addingTimeInterval(4)
+        while (store.shredBinEntries.isEmpty || store.saveStatus != "Saved on this device"),
+              Date() < deadline && run.error == nil {
+            try await Task.sleep(nanoseconds: 12_000_000)
+        }
+        XCTAssertTrue(run.feeding)
+        let file = root.appendingPathComponent("library.json")
+        let saved = try LocalLibraryState.decode(Data(contentsOf: file)).library
+        let entry = try XCTUnwrap(saved.shredder?.records.first)
+        XCTAssertEqual(entry.original, page)
+        XCTAssertGreaterThanOrEqual(entry.fraction, 1.25 / 6.2)
+        let remainder = try XCTUnwrap(saved.notebooks.first?.pages.first)
+        XCTAssertEqual(remainder.canvas.height, page.canvas.height * (1 - entry.fraction), accuracy: 0.001)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.assets.appendingPathComponent(try XCTUnwrap(remainder.background)).path))
+    }
+
     func testLayoutKeepsTheMouthAndStackAvailableInEitherOrientation() {
         for size in [CGSize(width: 390, height: 500), CGSize(width: 610, height: 260)] {
             let layout = ShredderLayout(size: size)
