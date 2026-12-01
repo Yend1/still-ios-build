@@ -71,7 +71,8 @@ jobs:
           if [[ "${{ matrix.suite }}" == reader ]]; then
             test_args+=(-only-testing:StillFocusedUITests/ReaderLandscapeJourneyTests)
           elif [[ "${{ inputs.task }}" == ink-update ]]; then
-            test_args+=(-only-testing:StillFocusedTests/HeldInkShapeTests -only-testing:StillFocusedTests/PencilShapeHoldTests)
+            test_args+=(-only-testing:StillFocusedTests/HeldInkShapeTests -only-testing:StillFocusedTests/PencilShapeHoldTests
+                       -only-testing:StillFocusedTests/RecentClosedNotesTests -only-testing:StillFocusedUITests/ClosedStickyShelfJourneyTests)
           else
             test_args+=(-skip-testing:StillFocusedUITests/ReaderLandscapeJourneyTests)
           fi

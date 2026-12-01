@@ -56,15 +56,17 @@ enum ClosedStickySlot: String, CaseIterable {
 struct ClosedStickySlots: Codable, Equatable {
     var top: UUID?
     var bottom: UUID?
+    var mostRecent: UUID? = nil
     init(top: UUID? = nil, bottom: UUID? = nil) {
         self.top = top
         self.bottom = bottom
     }
-    private enum CodingKeys: String, CodingKey { case top, bottom }
+    private enum CodingKeys: String, CodingKey { case top, bottom, mostRecent }
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         top = try? values.decode(UUID.self, forKey: .top)
         bottom = try? values.decode(UUID.self, forKey: .bottom)
+        mostRecent = try? values.decode(UUID.self, forKey: .mostRecent)
     }
     subscript(slot: ClosedStickySlot) -> UUID? {
         get { slot == .top ? top : bottom }
@@ -87,15 +89,41 @@ struct ClosedStickyStack: View {
     @State private var returning = ClosedCaptureFlow(returnsWhenOpened: true)
     @State private var lastDegrees: Double?
     @State private var editorsBusy = false
+    @ScaledMetric(relativeTo: .subheadline) private var shelfLabelHeight: CGFloat = 21
 
     var body: some View {
         GeometryReader { geometry in
-            VStack(spacing: 0) {
-                card(.top, size: geometry.size)
-                card(.bottom, size: geometry.size)
+            let size = geometry.size
+            let inset = min(20, max(10, size.width * 0.042))
+            let compact = size.width > size.height
+            let shelfWidth = compact ? min(size.width * 0.34, size.height * 0.80) : size.width - inset * 2
+            let recent = store.recentClosedNotes
+            Group {
+                if compact {
+                    HStack(spacing: inset * 1.3) {
+                        activeCard
+                        recentShelf(recent, width: shelfWidth, height: size.height - 32, vertical: true)
+                            .frame(width: shelfWidth)
+                    }
+                } else {
+                    let gap = max(14, min(28, size.height * 0.035))
+                    let shelfHeight = max(shelfLabelHeight + 38, min(shelfWidth * 0.47, size.height * 0.29))
+                    let heroHeight = max(1, min(shelfWidth * 1.12, size.height - 16 - gap - shelfHeight))
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        activeCard.frame(height: heroHeight)
+                        Spacer().frame(height: gap)
+                        recentShelf(recent, width: shelfWidth, height: shelfHeight, vertical: false)
+                            .frame(height: shelfHeight, alignment: .top)
+                        Spacer(minLength: 0)
+                    }
+                }
             }
+            .padding(.horizontal, inset)
+            .padding(.vertical, compact ? 12 : 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .ignoresSafeArea(.container)
+        .background(Color(hex: "#EAE5DD").ignoresSafeArea())
         .statusBarHidden()
         .onPreferenceChange(StickyEditorBusyKey.self) { busy in
             editorsBusy = busy
@@ -109,19 +137,80 @@ struct ClosedStickyStack: View {
         .onChange(of: automaticCaptureAllowed) { _, _ in finishReturnIfReady(busy: editorsBusy) }
     }
 
-    @ViewBuilder private func card(_ slot: ClosedStickySlot, size: CGSize) -> some View {
-        if let id = store.library.closedStickySlots?[slot], let book = store.notebook(id) {
-            EditorView(store: store, bookID: id, stickySlot: slot, pushSticky: {
-                do { _ = try store.advanceClosedSticky(slot, expected: id) }
-                catch { store.error = error.localizedDescription }
-            })
-            .id(id)
-            .frame(width: size.width, height: size.height / 2)
-            .clipped()
+    @ViewBuilder private var activeCard: some View {
+        if let id = store.library.closedStickySlots?.top, let book = store.notebook(id),
+           book.kind == .quickNote, book.deletedAt == nil, !NotebookPIN.isLocked(id), !book.pages.isEmpty {
+            let page = book.pages[min(max(0, book.lastPage), book.pages.count - 1)]
+            ClosedStickyPaper(color: page.stickyColor ?? book.color, miniature: false) {
+                EditorView(store: store, bookID: id, stickySlot: .top, pushSticky: {
+                    do { _ = try store.advanceClosedSticky(.top, expected: id) }
+                    catch { store.error = error.localizedDescription }
+                })
+                .id(id)
+            }
             .accessibilityElement(children: .contain)
-            .accessibilityLabel(slot == .top ? "Top sticky note" : "Bottom sticky note")
+            .accessibilityLabel("Writing note")
             .accessibilityValue(book.title)
-            .accessibilityIdentifier(slot == .top ? "closed-sticky-top" : "closed-sticky-bottom")
+            .accessibilityIdentifier("closed-sticky-top")
+        }
+    }
+
+    private func recentShelf(_ notes: [Notebook], width: CGFloat, height: CGFloat, vertical: Bool) -> some View {
+        let gap: CGFloat = 9
+        let itemWidth = vertical ? min(width * 0.77, height * 0.40) : max(1, (width - gap * 2) / 3)
+        let itemHeight = vertical ? itemWidth * 0.83 : min(itemWidth * 1.18, max(1, height - shelfLabelHeight - 20))
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("Recent").font(.subheadline.weight(.medium)).foregroundStyle(Color(hex: "#534F48"))
+                    .accessibilityAddTraits(.isHeader)
+                Rectangle().fill(Color.black.opacity(0.17)).frame(height: 0.5)
+            }
+            .frame(minHeight: shelfLabelHeight)
+            if notes.isEmpty {
+                Text("Swipe your note aside to save it here.")
+                    .font(.footnote).foregroundStyle(Color(hex: "#5E5951"))
+                    .frame(maxWidth: .infinity, minHeight: min(itemHeight, 52), alignment: .leading)
+            } else {
+                ScrollView(vertical ? .vertical : .horizontal) {
+                    if vertical {
+                        LazyVStack(spacing: 12) {
+                            ForEach(notes) { note in recentButton(note, width: itemWidth, height: itemHeight) }
+                        }
+                        .padding(.vertical, 5)
+                    } else {
+                        LazyHStack(spacing: gap) {
+                            ForEach(notes) { note in recentButton(note, width: itemWidth, height: itemHeight) }
+                        }
+                        .padding(.vertical, 5)
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .frame(maxHeight: vertical ? .infinity : itemHeight + 10)
+                .disabled(editorsBusy)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("closed-sticky-recents")
+    }
+
+    @ViewBuilder private func recentButton(_ note: Notebook, width: CGFloat, height: CGFloat) -> some View {
+        if !note.pages.isEmpty {
+            let page = note.pages[min(max(0, note.lastPage), note.pages.count - 1)]
+            Button {
+                guard !editorsBusy else { return }
+                do { try store.openRecentClosedNote(note.id) }
+                catch { store.error = error.localizedDescription }
+            } label: {
+                ClosedStickyPaper(color: page.stickyColor ?? note.color, miniature: true) {
+                    ClosedStickyThumbnail(page: page, stock: note.color, assets: store.assets, warm: store.library.preferences.warmPaper)
+                }
+                .frame(width: width, height: height)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(note.title)
+            .accessibilityHint("Open this sticky note to write on it.")
+            .accessibilityIdentifier("closed-recent-\(note.id.uuidString)")
         }
     }
 
@@ -143,6 +232,55 @@ extension NotebookStore {
         return note
     }
 
+    /// Geometry, a stock paper color and an empty PencilKit archive are also
+    /// present on untouched cover notes. None of those requires a thumbnail.
+    private func hasRecentContent(_ note: Notebook) -> Bool {
+        if note.pages.count > 1 || note.favorite || !note.tags.isEmpty || !note.subtitle.isEmpty { return true }
+        let prefix = "Quick note "
+        if !note.title.hasPrefix(prefix) || Int(note.title.dropFirst(prefix.count)) == nil { return true }
+        guard let page = note.pages.first else { return false }
+        return hasRecentContent(page)
+    }
+
+    private func hasRecentContent(_ page: NotePage) -> Bool {
+        if !page.text.isEmpty || !page.recognizedText.isEmpty || !(page.sourceText ?? "").isEmpty ||
+            page.bookmarked || !page.tags.isEmpty || page.background != nil || page.pdf != nil ||
+            page.referenceArtwork != nil || !(page.quickNotes ?? []).isEmpty || !(page.pageLinks ?? []).isEmpty ||
+            !(page.links ?? []).isEmpty { return true }
+        return page.layers.contains { layer in
+            !(layer.highlights?.isEmpty ?? true) || !(layer.fineliners?.isEmpty ?? true) ||
+                !(layer.inkTypes?.isEmpty ?? layer.data.isEmpty)
+        }
+    }
+
+    /// Assign stock to a pre-color quick note the first time it reaches the front.
+    /// A populated page keeps its original template and all of its coordinates.
+    @discardableResult private func prepareClosedPaper(in id: UUID) -> Bool {
+        guard let index = library.notebooks.firstIndex(where: { $0.id == id }) else { return false }
+        let note = library.notebooks[index]
+        guard !note.pages.isEmpty else { return false }
+        let page = min(max(0, note.lastPage), note.pages.count - 1)
+        guard note.pages[page].stickyColor == nil else { return false }
+        let stock = StickyPaper.colors.first { $0 == note.color.uppercased() } ?? StickyPaper.colors[0]
+        library.notebooks[index].pages[page].stickyColor = stock
+        if !hasRecentContent(note.pages[page]) { library.notebooks[index].pages[page].paper = .blank }
+        return true
+    }
+
+    var recentClosedNotes: [Notebook] {
+        let slots = library.closedStickySlots
+        let candidates = library.notebooks.filter {
+            $0.id != slots?.top && $0.kind == .quickNote && $0.deletedAt == nil &&
+                !$0.pages.isEmpty && hasRecentContent($0)
+        }
+        guard !candidates.isEmpty, let locked = NotebookPIN.lockedNotebookIDs() else { return [] }
+        let previous = slots?.mostRecent ?? slots?.bottom
+        return candidates.filter { !locked.contains($0.id) }.sorted { lhs, rhs in
+            if (lhs.id == previous) != (rhs.id == previous) { return lhs.id == previous }
+            return max(lhs.modifiedAt, lhs.lastOpenedAt ?? .distantPast) > max(rhs.modifiedAt, rhs.lastOpenedAt ?? .distantPast)
+        }
+    }
+
     private func cardColor(_ id: UUID?) -> String? {
         guard let id, let book = notebook(id), !book.pages.isEmpty else { return nil }
         return book.pages[min(max(0, book.lastPage), book.pages.count - 1)].stickyColor
@@ -151,46 +289,33 @@ extension NotebookStore {
     private func nextCardColor(for slot: ClosedStickySlot, in slots: ClosedStickySlots) -> String {
         let colors = StickyPaper.colors
         let previous = cardColor(slots[slot])?.uppercased()
-        let other = cardColor(slots[slot.other])?.uppercased()
         let start = previous.flatMap { colors.firstIndex(of: $0) }.map { $0 + 1 } ?? colors.firstIndex(of: nextStickyColor) ?? 0
-        return (0..<colors.count).map { colors[(start + $0) % colors.count] }.first { $0 != previous && $0 != other } ?? colors[0]
+        return colors[start % colors.count]
     }
 
     func nextClosedStickyColor(in slot: ClosedStickySlot) -> String {
         nextCardColor(for: slot, in: library.closedStickySlots ?? ClosedStickySlots())
     }
 
-    // Only a library that predates the two-card cover resumes its most recent
-    // Quick Note. A missing saved slot gets a fresh card, never an archived one.
     func resumeClosedCapture() throws -> UUID {
         guard saveNow() else { throw ClosedCaptureError.saveFailed }
         let before = library
         var slots = library.closedStickySlots ?? ClosedStickySlots()
+        guard let locked = NotebookPIN.lockedNotebookIDs() else { throw NotebookPIN.Failure.unavailable }
         if library.closedStickySlots == nil {
-            slots.top = library.notebooks.filter { $0.kind == .quickNote && $0.deletedAt == nil && !$0.pages.isEmpty && !NotebookPIN.isLocked($0.id) }
+            // Older single-note libraries did not record which notebook was open.
+            slots.top = library.notebooks.filter { $0.kind == .quickNote && $0.deletedAt == nil && !$0.pages.isEmpty && !locked.contains($0.id) }
                 .max { $0.modifiedAt < $1.modifiedAt }?.id
         }
-        if slots.top == slots.bottom { slots.bottom = nil }
-        var changed = slots != library.closedStickySlots
-        for slot in ClosedStickySlot.allCases {
-            if let book = closedCard(slots[slot]) {
-                let index = min(max(book.lastPage, 0), book.pages.count - 1)
-                let color = book.pages[index].stickyColor
-                if color == nil || (slot == .bottom && color?.uppercased() == cardColor(slots.top)?.uppercased()) {
-                    let stock = slot == .top && color == nil && slots.bottom == nil ? StickyPaper.colors[0] : nextCardColor(for: slot, in: slots)
-                    edit(book.id) {
-                        $0.pages[index].stickyColor = stock
-                        if color == nil { $0.pages[index].paper = .blank }
-                    }
-                    changed = true
-                }
-            } else {
-                slots[slot] = createQuickNote(color: nextCardColor(for: slot, in: slots))
-                changed = true
-            }
+        if let bottom = slots.bottom, bottom != slots.top { slots.mostRecent = bottom }
+        slots.bottom = nil
+        if closedCard(slots.top) == nil {
+            slots.top = nil
+            slots.top = createQuickNote(color: nextCardColor(for: .top, in: slots))
         }
         guard let top = slots.top else { throw ClosedCaptureError.saveFailed }
-        if changed {
+        let colored = prepareClosedPaper(in: top)
+        if colored || slots != before.closedStickySlots {
             library.closedStickySlots = slots
             guard saveNow() else { library = before; throw ClosedCaptureError.saveFailed }
         }
@@ -198,14 +323,28 @@ extension NotebookStore {
     }
 
     @discardableResult func advanceClosedSticky(_ slot: ClosedStickySlot, expected: UUID) throws -> UUID {
-        guard let current = library.closedStickySlots?[slot], current == expected, closedCard(current) != nil else {
+        guard saveNow() else { throw ClosedCaptureError.saveFailed }
+        guard slot == .top, let current = library.closedStickySlots?.top, current == expected, let old = closedCard(current) else {
             throw ClosedCaptureError.changedCard
         }
-        guard saveNow() else { throw ClosedCaptureError.saveFailed }
         let before = library
         let next = createQuickNote(color: nextClosedStickyColor(in: slot))
-        library.closedStickySlots?[slot] = next
+        if hasRecentContent(old) { library.closedStickySlots?.mostRecent = current }
+        library.closedStickySlots?.top = next
         guard saveNow() else { library = before; throw ClosedCaptureError.saveFailed }
         return next
+    }
+
+    func openRecentClosedNote(_ id: UUID) throws {
+        guard saveNow() else { throw ClosedCaptureError.saveFailed }
+        guard let old = closedCard(library.closedStickySlots?.top) else { throw ClosedCaptureError.changedCard }
+        if old.id == id { return }
+        guard let next = closedCard(id), hasRecentContent(next) else { throw ClosedCaptureError.changedCard }
+        let before = library
+        library.closedStickySlots?.top = id
+        if hasRecentContent(old) { library.closedStickySlots?.mostRecent = old.id }
+        prepareClosedPaper(in: id)
+        recordNotebookOpened(id)
+        guard saveNow() else { library = before; throw ClosedCaptureError.saveFailed }
     }
 }

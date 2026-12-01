@@ -98,7 +98,10 @@ struct NotebookHingeObserver: ViewModifier {
     @ViewBuilder private func observeHardware(_ content: Content) -> some View {
         #if DEBUG && targetEnvironment(simulator)
         if FocusedNotebookFixture.runID != nil {
-            content.onAppear { changed(.flat, 180) }
+            content.onAppear {
+                if FocusedNotebookFixture.closedCover { changed(.closed, 0) }
+                else { changed(.flat, 180) }
+            }
         } else {
             observeDevice(content)
         }

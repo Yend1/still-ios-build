@@ -22,7 +22,11 @@ import LocalAuthentication
     @ViewBuilder private var startView: some View {
         #if DEBUG && targetEnvironment(simulator)
         if let run = FocusedNotebookFixture.runID {
-            LinkedNotebookView(store: store, bookID: run, pageID: nil, reading: false)
+            if FocusedNotebookFixture.closedCover {
+                FocusedClosedCover(store: store)
+            } else {
+                LinkedNotebookView(store: store, bookID: run, pageID: nil, reading: false)
+            }
         } else if let root = FocusedReaderFixture.root {
             FocusedReaderFixture(root: root)
         } else {

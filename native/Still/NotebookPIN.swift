@@ -22,10 +22,11 @@ enum NotebookPIN {
         var failures = 0
         var retryAt: Date?
     }
+    private static let service = "com.personal.still.notebook.pin"
 
     private static func query(_ id: UUID) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "com.personal.still.notebook.pin",
+         kSecAttrService as String: service,
          kSecAttrAccount as String: id.uuidString]
     }
 
@@ -47,6 +48,27 @@ enum NotebookPIN {
 
     static func isLocked(_ id: UUID) -> Bool {
         do { return try read(id) != nil } catch { return true }
+    }
+
+    /// Read account identifiers in a single query when building the cover shelf.
+    /// Returning nil makes callers withhold all previews if the keychain is unavailable.
+    static func lockedNotebookIDs() -> Set<UUID>? {
+        let request: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll
+        ]
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(request as CFDictionary, &result)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess, let items = result as? [[String: Any]] else { return nil }
+        var ids = Set<UUID>()
+        for item in items {
+            guard let account = item[kSecAttrAccount as String] as? String, let id = UUID(uuidString: account) else { return nil }
+            ids.insert(id)
+        }
+        return ids
     }
 
     private static func write(_ entry: Entry, for id: UUID) throws {
