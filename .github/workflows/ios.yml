@@ -6,7 +6,7 @@ on:
       task:
         description: Build the installer, run the simulator checks, or do both
         type: choice
-        options: [both, installer, tests, reader-tests, ink-update, ink-tests, shred-update, shred-tests, cover-update, cover-tests, navigation-tests, performance-update]
+        options: [both, installer, tests, reader-tests, ink-update, ink-tests, shred-update, shred-tests, cover-update, cover-tests, navigation-tests, performance-update, performance-tests]
         default: both
 permissions:
   contents: read
@@ -70,6 +70,8 @@ jobs:
           test_args=()
           if [[ "${{ matrix.suite }}" == reader ]]; then
             test_args+=(-only-testing:StillFocusedUITests/ReaderLandscapeJourneyTests)
+          elif [[ "${{ inputs.task }}" == performance-tests ]]; then
+            test_args+=(-only-testing:StillFocusedUITests/NotebookPageLinkJourneyTests/testEdgeCurlTurnsAnExistingPageAndAddsANewSheet)
           elif [[ "${{ inputs.task }}" == performance-update ]]; then
             test_args+=(-only-testing:StillFocusedTests/NotebookInteractionPerformanceTests
                        -only-testing:StillFocusedTests/LibraryCoverThumbnailTests -only-testing:StillFocusedTests/NotebookNavigationPerformanceTests

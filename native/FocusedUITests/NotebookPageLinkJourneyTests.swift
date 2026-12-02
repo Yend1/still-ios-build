@@ -5,8 +5,9 @@ import XCTest
         continueAfterFailure = false
         let app = launchNotebookApp()
         assertPage("Page 1 of 2", in: app)
-        let first = app.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.58))
-        let last = app.coordinate(withNormalizedOffset: CGVector(dx: 0.11, dy: 0.58))
+        // Still reserves the outer 28 points for page turning.
+        let first = app.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.58))
+        let last = app.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.58))
         first.press(forDuration: 0.10, thenDragTo: last)
         assertPage("Page 2 of 2", in: app)
         first.press(forDuration: 0.10, thenDragTo: last)
