@@ -5,6 +5,7 @@ struct SettingsView: View {
     @ObservedObject var store: NotebookStore
     @Environment(\.dismiss) private var dismiss
     @State private var share: SharedFile?
+    @State private var exportingBackup = false
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -34,7 +35,16 @@ struct SettingsView: View {
                     Text("Notebooks are stored on this device. Export or sync to make a copy.").font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Backups") {
-                    Button("Export notebook backup", systemImage: "externaldrive") { do { share = SharedFile(url: try store.backup()) } catch { store.error = error.localizedDescription } }
+                    Button("Export notebook backup", systemImage: "externaldrive") {
+                        exportingBackup = true
+                        Task {
+                            defer { exportingBackup = false }
+                            do { share = SharedFile(url: try await store.exportBackup()) }
+                            catch { store.error = error.localizedDescription }
+                        }
+                    }
+                    .disabled(exportingBackup)
+                    if exportingBackup { ProgressView("Preparing backup…") }
                     Text("Restore notebooks and their original reMarkable files from the library’s import menu. For books and reading annotations, use Back up books in Books.").font(.caption).foregroundStyle(.secondary)
                 }
                 SyncSettingsSection(controller: store.syncController)

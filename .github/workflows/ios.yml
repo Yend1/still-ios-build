@@ -1,18 +1,18 @@
 name: Build and test Still
-run-name: Still Build 26
+run-name: Still Build 27
 on:
   workflow_dispatch:
     inputs:
       task:
         description: Build the installer, run the simulator checks, or do both
         type: choice
-        options: [both, installer, tests, reader-tests, ink-update, ink-tests, shred-update, shred-tests, cover-update, cover-tests, navigation-tests]
+        options: [both, installer, tests, reader-tests, ink-update, ink-tests, shred-update, shred-tests, cover-update, cover-tests, navigation-tests, performance-update]
         default: both
 permissions:
   contents: read
 jobs:
   installer:
-    if: inputs.task == 'both' || inputs.task == 'installer' || inputs.task == 'ink-update' || inputs.task == 'shred-update' || inputs.task == 'cover-update'
+    if: inputs.task == 'both' || inputs.task == 'installer' || inputs.task == 'ink-update' || inputs.task == 'shred-update' || inputs.task == 'cover-update' || inputs.task == 'performance-update'
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
@@ -31,13 +31,13 @@ jobs:
         run: |
           bash scripts/build-ios-device.sh
           mkdir -p dist
-          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-26-unsigned.ipa
+          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-27-unsigned.ipa
           cp native/build/device.*/device-build.json dist/
-          unzip -tq dist/Still-Build-26-unsigned.ipa
-          cd dist && shasum -a 256 Still-Build-26-unsigned.ipa > SHA256SUMS.txt
+          unzip -tq dist/Still-Build-27-unsigned.ipa
+          cd dist && shasum -a 256 Still-Build-27-unsigned.ipa > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Still-Build-26
+          name: Still-Build-27
           path: dist/
           if-no-files-found: error
           retention-days: 3
@@ -70,6 +70,11 @@ jobs:
           test_args=()
           if [[ "${{ matrix.suite }}" == reader ]]; then
             test_args+=(-only-testing:StillFocusedUITests/ReaderLandscapeJourneyTests)
+          elif [[ "${{ inputs.task }}" == performance-update ]]; then
+            test_args+=(-only-testing:StillFocusedTests/NotebookInteractionPerformanceTests
+                       -only-testing:StillFocusedTests/LibraryCoverThumbnailTests -only-testing:StillFocusedTests/NotebookNavigationPerformanceTests
+                       -only-testing:StillFocusedUITests/PopulatedLibraryJourneyTests -only-testing:StillFocusedUITests/NotebookPageLinkJourneyTests
+                       -only-testing:StillFocusedUITests/NotebookBackgroundJourneyTests -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests)
           elif [[ "${{ inputs.task }}" == navigation-tests ]]; then
             test_args+=(-only-testing:StillFocusedTests/RecentClosedNotesTests/testThumbnailFitsPageAndShowsPencilFinelinerAndHighlightAtTheirPageCoordinates
                        -only-testing:StillFocusedUITests/PopulatedLibraryJourneyTests -only-testing:StillFocusedTests/ShredderRunTests

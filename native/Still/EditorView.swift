@@ -2,6 +2,11 @@ import SwiftUI
 import PencilKit
 import UniformTypeIdentifiers
 
+private extension Paper {
+    static let previewIDs = Dictionary(uniqueKeysWithValues: allCases.map { ($0, UUID()) })
+    var previewID: UUID { Self.previewIDs[self]! }
+}
+
 enum NotebookEraserMode: String, CaseIterable, Identifiable {
     case standard, area
 
@@ -72,6 +77,7 @@ enum NotebookToolbarTool: Equatable {
     @State private var captureDestination: NotebookDestination?
     @State private var panel: Panel?
     @State private var share: SharedFile?
+    @State private var exporting = false
     @State private var remarkableSource: RemarkableImportRequest?
     @State private var recognizing = false
     @State private var showShredder = false
@@ -85,6 +91,8 @@ enum NotebookToolbarTool: Equatable {
     @State private var importingImage = false
     @State private var imageTarget: UUID?
     @State private var pageQuery = ""
+    @State private var pageSearch: NotebookSearch.Results = .empty
+    @State private var completedPageQuery = ""
     @State private var initialized = false
     @State private var lastTurn = Date.distantPast
     @State private var pendingDestination: NotebookDestination?
@@ -232,6 +240,11 @@ enum NotebookToolbarTool: Equatable {
                 if recognizing {
                     VStack { ProgressView("Reading your writing…"); Button("Cancel") { cancelRecognition() } }
                         .padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                }
+                if exporting {
+                    ProgressView("Preparing export…").padding(16)
+                        .background(.regularMaterial, in: Capsule())
+                        .allowsHitTesting(false)
                 }
             }
         }
@@ -405,7 +418,7 @@ enum NotebookToolbarTool: Equatable {
                 } else { Text("Return to writing mode to keep this text in your notebook.").font(.caption).foregroundStyle(Palette.muted) }
             }.padding(24).background(Palette.paper)
         case .search:
-            let found = NotebookSearch.pages(in: book.map { [$0] } ?? [], query: pageQuery)
+            let found = completedPageQuery == pageQuery ? pageSearch : .empty
             List {
                 if pageQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     ContentUnavailableView("Search notebook", systemImage: "magnifyingglass")
@@ -417,6 +430,24 @@ enum NotebookToolbarTool: Equatable {
                 }
                 if found.total > found.hits.count { Text("Showing \(found.hits.count) of \(found.total) pages. Narrow your search to find more.").font(.caption).foregroundStyle(.secondary) }
             }.searchable(text: $pageQuery, prompt: "Search page text")
+                .task(id: pageQuery, priority: .userInitiated) {
+                    let query = pageQuery
+                    let books = book.map { [$0] } ?? []
+                    if !query.isEmpty {
+                        do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                    }
+                    let worker = Task.detached(priority: .userInitiated) {
+                        NotebookSearch.pages(in: books, query: query)
+                    }
+                    let found = await withTaskCancellationHandler {
+                        await worker.value
+                    } onCancel: {
+                        worker.cancel()
+                    }
+                    guard !Task.isCancelled else { return }
+                    pageSearch = found
+                    completedPageQuery = query
+                }
         case .bookmarks:
             let marked = Array((book?.pages ?? []).enumerated()).filter { $0.element.bookmarked }
             List {
@@ -424,7 +455,7 @@ enum NotebookToolbarTool: Equatable {
                 ForEach(marked, id: \.element.id) { position, page in
                     Button { openPage(page.id); panel = nil } label: {
                         HStack(spacing: 16) {
-                            Image(uiImage: PageRenderer.image(page: page, assets: store.assets)).resizable().frame(width: 48, height: 64)
+                            LibraryPageThumbnail(bookID: bookID, page: page, assets: store.assets).frame(width: 48, height: 64)
                             VStack(alignment: .leading, spacing: 7) {
                                 Text("Page \(position + 1)").font(.system(size: 21, design: .serif))
                                 if !page.text.isEmpty { Text(page.text).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
@@ -469,7 +500,7 @@ enum NotebookToolbarTool: Equatable {
                     Button {
                         updatePage { $0.paper = paper; $0.imageBackground = nil; $0.background = nil; $0.pdf = nil; $0.originalTemplateVisible = nil; $0.referenceArtwork?.showsPaper = false; $0.links = nil; $0.sourceText = nil }; panel = nil
                     } label: {
-                        VStack { Image(uiImage: PageRenderer.image(page: NotePage(paper: paper, geometry: page?.geometry, sizing: page?.sizing), assets: store.assets, warm: store.library.preferences.warmPaper)).resizable().aspectRatio(page?.canvas.aspectRatio ?? 0.75, contentMode: .fit).overlay(RoundedRectangle(cornerRadius: 4).stroke(page?.paper == paper ? Palette.accent : Palette.muted.opacity(0.2), lineWidth: page?.paper == paper ? 2 : 1)); Text(paper.title).font(.caption) }
+                        VStack { LibraryPageThumbnail(bookID: bookID, page: NotePage(id: paper.previewID, paper: paper, layers: [], geometry: page?.geometry, sizing: page?.sizing), assets: store.assets, warm: store.library.preferences.warmPaper).aspectRatio(page?.canvas.aspectRatio ?? 0.75, contentMode: .fit).overlay(RoundedRectangle(cornerRadius: 4).stroke(page?.paper == paper ? Palette.accent : Palette.muted.opacity(0.2), lineWidth: page?.paper == paper ? 2 : 1)); Text(paper.title).font(.caption) }
                     }.buttonStyle(.plain)
                 }
                     }
@@ -542,14 +573,14 @@ enum NotebookToolbarTool: Equatable {
                 titleVisibility: .visible, presenting: deletingStickyLayer) { target in
                 Button("Delete from page", role: .destructive) {
                     store.removePlacedNote(bookID: bookID, pageID: target.pageID, noteID: target.id)
-                    store.saveNow()
+                    store.flushNavigationEdits()
                 }
             }
         case .pages:
             List {
                 ForEach(Array((book?.pages ?? []).enumerated()), id: \.element.id) { position, p in
                     HStack(spacing: 18) {
-                        Image(uiImage: PageRenderer.image(page: p, assets: store.assets)).resizable().frame(width: 54, height: 72).border(.gray.opacity(0.2))
+                        LibraryPageThumbnail(bookID: bookID, page: p, assets: store.assets).frame(width: 54, height: 72).border(.gray.opacity(0.2))
                         Button { index = position; panel = nil } label: { HStack { Text("Page \(position + 1)"); if p.bookmarked { Image(systemName: "bookmark.fill") }; Spacer(); if position == index { Image(systemName: "checkmark") } } }.buttonStyle(.plain)
                     }
                     .contextMenu { ShredMarkButton(store: store, bookID: bookID, pageID: p.id) }
@@ -781,13 +812,12 @@ enum NotebookToolbarTool: Equatable {
                         store.removeImageBackground(bookID: bookID, pageID: page.id)
                     }.disabled(session.readOnly).accessibilityIdentifier("remove-image-background")
                 }
-                Button("Export notebook PDF", systemImage: "square.and.arrow.up") { export() }
-                Button("Export page PNG", systemImage: "photo") { exportImage() }
+                Button("Export notebook PDF", systemImage: "square.and.arrow.up") { export() }.disabled(exporting)
+                Button("Export page PNG", systemImage: "photo") { exportImage() }.disabled(exporting)
                 Button("Export page SVG", systemImage: "scribble.variable") {
                     guard let page else { return }
-                    do { share = SharedFile(url: try SVGExport.write(page: page, assets: store.assets, warm: store.library.preferences.warmPaper)) }
-                    catch { store.error = error.localizedDescription }
-                }
+                    prepareExport { assets, warm in try SVGExport.write(page: page, assets: assets, warm: warm) }
+                }.disabled(exporting)
 
             }
         } label: { toolbarLabel("ellipsis", "More") }
@@ -923,15 +953,31 @@ enum NotebookToolbarTool: Equatable {
     }
     private func export() {
         guard let b = book else { return }
-        do { share = SharedFile(url: try PageRenderer.pdf(book: b, assets: store.assets, warm: store.library.preferences.warmPaper)) } catch { store.error = error.localizedDescription }
+        prepareExport { assets, warm in try PageRenderer.pdf(book: b, assets: assets, warm: warm) }
     }
     private func exportImage() {
         guard let p = page else { return }
-        do {
-            try PageRenderer.validateAssets(page: p, assets: store.assets)
+        prepareExport { assets, warm in
+            try PageRenderer.validateAssets(page: p, assets: assets)
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("Still-page-\(UUID().uuidString).png")
-            try PageRenderer.image(page: p, assets: store.assets, warm: store.library.preferences.warmPaper).pngData()?.write(to: url)
-            share = SharedFile(url: url)
-        } catch { store.error = error.localizedDescription }
+            guard let data = PageRenderer.image(page: p, assets: assets, warm: warm).pngData() else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            try data.write(to: url)
+            return url
+        }
+    }
+
+    private func prepareExport(_ write: @escaping @Sendable (URL, Bool) throws -> URL) {
+        guard !exporting else { return }
+        let assets = store.assets, warm = store.library.preferences.warmPaper
+        exporting = true
+        Task {
+            defer { exporting = false }
+            do {
+                let url = try await Task.detached(priority: .userInitiated) { try write(assets, warm) }.value
+                share = SharedFile(url: url)
+            } catch { store.error = error.localizedDescription }
+        }
     }
 }

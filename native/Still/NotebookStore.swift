@@ -495,6 +495,18 @@ final class NotebookStore: ObservableObject {
     }
 
     func backup() throws -> URL {
+        try Self.writeBackup(library, assets: assets)
+    }
+
+    func exportBackup() async throws -> URL {
+        let snapshot = library
+        let directory = assets
+        return try await Task.detached(priority: .userInitiated) {
+            try Self.writeBackup(snapshot, assets: directory)
+        }.value
+    }
+
+    private nonisolated static func writeBackup(_ library: Library, assets: URL) throws -> URL {
         var all: [String: Data] = [:]
         let referencedAssets = library.referencedAssetNames
         for name in Set(referencedAssets) {
@@ -503,7 +515,7 @@ final class NotebookStore: ObservableObject {
         var snapshot = library
         try snapshot.prepareFolders()
         let archive = PortableBackup(library: snapshot, assets: all)
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Still-\(Int(Date().timeIntervalSince1970)).stillbackup")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Still-\(UUID().uuidString).stillbackup")
         try JSONEncoder().encode(archive).write(to: url, options: .atomic)
         return url
     }

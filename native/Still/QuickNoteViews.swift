@@ -24,11 +24,11 @@ struct QuickNoteDestinationView: View {
                         Button {
                             do {
                                 try store.placeQuickNote(sourceID: sourceID, sourcePageID: sourcePageID, bookID: book.id, pageID: page.id)
-                                store.saveNow(); placed(NotebookDestination(id: book.id, pageID: page.id))
+                                store.flushNavigationEdits(); placed(NotebookDestination(id: book.id, pageID: page.id))
                             } catch { store.error = error.localizedDescription }
                         } label: {
                             HStack(spacing: 16) {
-                                Image(uiImage: PageRenderer.image(page: page, assets: store.assets)).resizable().scaledToFit().frame(width: 42, height: 56)
+                                LibraryPageThumbnail(bookID: book.id, page: page, assets: store.assets).frame(width: 42, height: 56)
                                 Text("Page \(index + 1)"); Spacer(); Image(systemName: "arrow.down.doc")
                             }
                         }.accessibilityLabel("Place in \(book.title), page \(index + 1)")
@@ -59,7 +59,7 @@ struct QuickNotesOnPageView: View {
                         QuickNotePlacementView(store: store, bookID: bookID, pageID: pageID, noteID: note.id)
                     } label: {
                         HStack {
-                            Image(uiImage: PageRenderer.image(page: note.content, assets: store.assets)).resizable().scaledToFit().frame(width: 36, height: 48)
+                            LibraryPageThumbnail(bookID: bookID, page: note.content, assets: store.assets).frame(width: 36, height: 48)
                             VStack(alignment: .leading) { Text(note.title); Text("Move, resize or edit").font(.caption).foregroundStyle(.secondary) }
                         }
                     }.accessibilityLabel("Placed note: \(note.title)")
@@ -222,10 +222,10 @@ struct QuickNotePlacementView: View {
             .confirmationDialog("Remove this copy from the page? The original quick note stays in your library.", isPresented: $deleting, titleVisibility: .visible) {
                 Button("Remove copy", role: .destructive) {
                     store.removePlacedNote(bookID: bookID, pageID: pageID, noteID: noteID)
-                    store.saveNow(); dismiss()
+                    dismiss()
                 }
             }
-            .onDisappear { store.saveNow() }
+            .onDisappear { store.flushNavigationEdits() }
     }
     private func update(_ change: (inout PlacedQuickNote) -> Void) { store.updatePlacement(bookID: bookID, pageID: pageID, noteID: noteID, change) }
     private func move(x: Double, y: Double, scale: Double, group: UUID? = nil) {
@@ -323,7 +323,7 @@ struct PlacedQuickNoteEditor: View {
                             .accessibilityIdentifier("placed-note-show-text").disabled(session.isWriting)
                     }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { store.saveNow(); dismiss() }.disabled(session.isWriting)
+                        Button("Done") { dismiss() }.disabled(session.isWriting)
                             .accessibilityIdentifier("placed-note-done")
                     }
                 }
@@ -331,7 +331,7 @@ struct PlacedQuickNoteEditor: View {
                 .onChange(of: store.library.preferences.toolWidths) { _, values in session.refreshToolSettings(values) }
                 .onChange(of: store.library.preferences.toolWidthPresets) { _, values in session.refreshWidthPresets(values) }
                 .onChange(of: store.library.preferences.toolDensities) { _, values in session.refreshDensitySettings(values) }
-                .onDisappear { store.saveNow(); store.scheduleRecognition(bookID: bookID, pageID: pageID) }
+                .onDisappear { store.flushNavigationEdits(); store.scheduleRecognition(bookID: bookID, pageID: pageID) }
                 .navigationDestination(isPresented: $typing) {
                         TextEditor(text: Binding(get: { content?.text ?? "" }, set: { value in edit { $0.text = value } })).padding().accessibilityIdentifier("placed-note-text")
                             .navigationTitle("Typed notes")

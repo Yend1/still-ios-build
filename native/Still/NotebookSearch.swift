@@ -14,14 +14,55 @@ struct NotebookSearchHit: Identifiable, Equatable {
 }
 
 enum NotebookSearch {
-    struct Results { var hits: [NotebookSearchHit]; var total: Int }
+    struct Results {
+        var hits: [NotebookSearchHit]
+        var total: Int
+        static let empty = Results(hits: [], total: 0)
+    }
+
+    struct LibraryInput: Equatable {
+        let query: String
+        let books: [Notebook]
+        let locked: Set<UUID>?
+    }
+
+    struct LibraryResult {
+        let input: LibraryInput
+        let matchingIDs: Set<UUID>
+        let pages: Results
+    }
+
+    static func scan(_ input: LibraryInput) -> LibraryResult {
+        var matches = Set<UUID>()
+        var readable: [Notebook] = []
+        for book in input.books {
+            guard !Task.isCancelled else { break }
+            if input.locked?.contains(book.id) == false {
+                if self.matches(book, query: input.query) {
+                    readable.append(book)
+                    matches.insert(book.id)
+                }
+            } else if book.title.localizedCaseInsensitiveContains(input.query) {
+                matches.insert(book.id)
+            }
+        }
+        return LibraryResult(input: input, matchingIDs: matches, pages: pages(in: readable, query: input.query, limit: 20))
+    }
     private static func terms(_ query: String) -> [String] { query.split(whereSeparator: \.isWhitespace).map(String.init) }
     private static func includes(_ text: String, _ terms: [String]) -> Bool {
         terms.allSatisfy { text.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
     }
     static func matches(_ book: Notebook, query: String) -> Bool {
-        let text = ([book.title, book.subtitle, book.folder ?? ""] + book.tags + book.pages.flatMap { [$0.text, $0.recognizedText, $0.sourceText ?? "", $0.quickNoteSearchText] + $0.tags }).joined(separator: " ")
-        return includes(text, terms(query))
+        var pending = terms(query)
+        func match(_ text: String) {
+            pending.removeAll { text.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        }
+        for text in [book.title, book.subtitle, book.folder ?? ""] + book.tags { match(text) }
+        for page in book.pages where !pending.isEmpty {
+            guard !Task.isCancelled else { return false }
+            for text in [page.text, page.recognizedText, page.sourceText ?? "", page.quickNoteSearchText] + page.tags { match(text) }
+        }
+        return pending.isEmpty
     }
     static func pages(in books: [Notebook], query: String, limit: Int = 100) -> Results {
         let terms = terms(query)
@@ -29,6 +70,7 @@ enum NotebookSearch {
         var hits: [NotebookSearchHit] = [], total = 0
         for book in books.filter({ $0.deletedAt == nil }).sorted(by: { $0.modifiedAt > $1.modifiedAt }) {
             for (index, page) in book.pages.enumerated() {
+                guard !Task.isCancelled else { return .empty }
                 let candidates = [("Typed notes", page.text), ("Handwriting", page.recognizedText), ("Document text", page.sourceText ?? ""), ("Page tags", page.tags.joined(separator: " ")), ("Placed quick note", page.quickNoteSearchText)]
                 guard let candidate = candidates.first(where: { includes($0.1, terms) }),
                       let range = candidate.1.range(of: first, options: [.caseInsensitive, .diacriticInsensitive]) else { continue }

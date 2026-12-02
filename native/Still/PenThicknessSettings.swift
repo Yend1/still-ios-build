@@ -87,7 +87,7 @@ struct PenThicknessSettings: View {
             }
         }
         }.toolbar(.hidden,for: .navigationBar)
-            .onDisappear { store.saveNow() }
+            .onDisappear { store.flushNavigationEdits() }
     }
 }
 
@@ -121,7 +121,7 @@ private struct PenThicknessCalibration: View {
             }
         }.accessibilityIdentifier("pen-calibration-form")
         }.toolbar(.hidden,for: .navigationBar)
-            .onDisappear { store.saveNow() }
+            .onDisappear { store.flushNavigationEdits() }
     }
 }
 

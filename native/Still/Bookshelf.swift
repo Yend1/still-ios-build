@@ -105,6 +105,7 @@ enum BookError: LocalizedError {
 @MainActor
 final class Bookshelf: ObservableObject {
     @Published private(set) var books: [ReadingBook] = []
+    @Published private(set) var coverRevisions: [UUID: Int] = [:]
     @Published var error: String?
     private let root: URL
     private let manager = FileManager.default
@@ -147,8 +148,11 @@ final class Bookshelf: ObservableObject {
         directory(book.id).appendingPathComponent("original.\(book.format.rawValue)")
     }
 
-    func cover(_ book: ReadingBook) -> UIImage? {
-        let folder = directory(book.id)
+    func cover(_ book: ReadingBook) -> UIImage? { Self.cover(in: directory(book.id)) }
+
+    func coverLocation(for id: UUID) -> URL { directory(id) }
+
+    nonisolated static func cover(in folder: URL) -> UIImage? {
         return UIImage(contentsOfFile: folder.appendingPathComponent("custom-cover.jpg").path)
             ?? UIImage(contentsOfFile: folder.appendingPathComponent("cover.jpg").path)
     }
@@ -195,7 +199,7 @@ final class Bookshelf: ObservableObject {
             throw BookError.invalid("Choose a readable image for the cover.")
         }
         try jpeg.write(to: directory(id).appendingPathComponent("custom-cover.jpg"), options: activeOptions)
-        objectWillChange.send()
+        coverRevisions[id, default: 0] += 1
     }
 
     func resetCover(_ id: UUID) {
@@ -203,7 +207,7 @@ final class Bookshelf: ObservableObject {
         guard manager.fileExists(atPath: url.path) else { return }
         do {
             try manager.removeItem(at: url)
-            objectWillChange.send()
+            coverRevisions[id, default: 0] += 1
         } catch { self.error = error.localizedDescription }
     }
 

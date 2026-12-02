@@ -9,17 +9,17 @@ struct LibraryCoverRequest: Equatable {
     let sticky: Bool
     let warm: Bool
 
-    init?(bookID: UUID, page: NotePage, assets: URL, viewport: CGSize, displayScale: CGFloat) {
+    init?(bookID: UUID, page: NotePage, assets: URL, viewport: CGSize, displayScale: CGFloat, warm: Bool = true) {
         guard viewport.width.isFinite, viewport.height.isFinite, viewport.width > 0, viewport.height > 0,
               displayScale.isFinite, displayScale > 0 else { return nil }
         let width = page.canvas.size.width * page.canvas.fitScale(in: viewport) * displayScale
         guard width.isFinite else { return nil }
         self.bookID = bookID
-        self.page = page
+        self.page = page.pageForDrawing
         self.assets = assets
         self.pixelWidth = Int(min(768, max(1, width.rounded(.up))))
         self.sticky = false
-        self.warm = true
+        self.warm = warm
     }
 
     init(stickyPage page: NotePage, stock: String, assets: URL, warm: Bool) {
@@ -90,14 +90,15 @@ struct LibraryPageThumbnail: View {
     let bookID: UUID
     let page: NotePage
     let assets: URL
-    let renderer: LibraryCoverThumbnailRenderer
+    var renderer = LibraryCoverThumbnailRenderer.shared
+    var warm = true
     @Environment(\.displayScale) private var displayScale
     @State private var loaded: (request: LibraryCoverRequest, image: UIImage)?
 
     var body: some View {
         GeometryReader { geometry in
             let request = LibraryCoverRequest(bookID: bookID, page: page, assets: assets,
-                                              viewport: geometry.size, displayScale: displayScale)
+                                              viewport: geometry.size, displayScale: displayScale, warm: warm)
             ZStack {
                 Color.clear
                 if let loaded, loaded.request == request {

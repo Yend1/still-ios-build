@@ -68,6 +68,7 @@ struct LibraryView: View {
     @State private var openedAsStack = false
     @State private var openedForReading = false
     @State private var share: SharedFile?
+    @State private var exporting = false
     @State private var epubRequest: EPUBImportRequest?
     @State private var remarkableRequest: RemarkableImportRequest?
     @State private var originalLayerRecovery: Notebook?
@@ -87,17 +88,13 @@ struct LibraryView: View {
     @State private var fileSizes: [UUID: Int] = [:]
 
 
-    private func visibleBooks(locked: Set<UUID>?) -> [Notebook] {
-        guard opened == nil else { return [] }
-        let filtered = store.library.notebooks.filter { note in
-            guard section.includes(note, in: store.library, searching: !search.isEmpty) else { return false }
-            if search.isEmpty { return true }
-            if locked?.contains(note.id) != false {
-                return note.title.localizedCaseInsensitiveContains(search)
-            }
-            return NotebookSearch.matches(note, query: search)
-        }
-        return filtered.sorted { first, second in
+    @State private var searchResult: NotebookSearch.LibraryResult?
+    @State private var coveredBooks: [Notebook]?
+    @State private var coveredHits: NotebookSearch.Results?
+    @State private var coveredLocks: Set<UUID>?
+
+    private func sortedBooks(_ books: [Notebook]) -> [Notebook] {
+        books.sorted { first, second in
             switch sort {
             case .modified where first.modifiedAt != second.modifiedAt: return first.modifiedAt > second.modifiedAt
             case .opened where first.lastOpenedAt != second.lastOpenedAt:
@@ -116,7 +113,7 @@ struct LibraryView: View {
 
     private var captureBusy: Bool {
         opened != nil || showCreate || showSettings || showBooks || showShredder || importing || libraryRequest != nil
-            || share != nil || epubRequest != nil || remarkableRequest != nil || originalLayerRecovery != nil
+            || share != nil || exporting || epubRequest != nil || remarkableRequest != nil || originalLayerRecovery != nil
             || addingFolder || renamingFolder != nil || importedLibraryCount != nil
             || choosingRecoveryFiles || showingRecoveryFiles
     }
@@ -143,9 +140,15 @@ struct LibraryView: View {
         [.all, .favorites, .quickNotes, .folders(nil)] + Array(Set(store.library.notebooks.flatMap(\.tags))).sorted().map { .tag($0) } + [.trash]
     }
     var body: some View {
-        let locked = scenePhase == .active && opened == nil ? NotebookPIN.lockedNotebookIDs() : nil
-        let books = visibleBooks(locked: locked)
-        let found = NotebookSearch.pages(in: search.isEmpty ? [] : books.filter { locked?.contains($0.id) == false }, query: search, limit: 20)
+        let locked = scenePhase == .active ? NotebookPIN.lockedNotebookIDs() : nil
+        let candidates = coveredBooks == nil ? store.library.notebooks.filter {
+            section.includes($0, in: store.library, searching: !search.isEmpty)
+        } : []
+        let input = search.isEmpty || coveredBooks != nil ? nil :
+            NotebookSearch.LibraryInput(query: search, books: candidates, locked: locked)
+        let matches = searchResult?.input == input ? searchResult : nil
+        let books = coveredBooks ?? sortedBooks(search.isEmpty ? candidates : candidates.filter { matches?.matchingIDs.contains($0.id) == true })
+        let found = scenePhase == .active ? ((coveredLocks == locked ? coveredHits : nil) ?? matches?.pages ?? .empty) : .empty
         let sizeInputs = sort == .size && opened == nil ? store.library.notebooks : []
         NavigationStack {
             ScrollView {
@@ -284,6 +287,7 @@ struct LibraryView: View {
                                     }
                                     if locked?.contains(book.id) == false {
                                         Button("Export PDF", systemImage: "square.and.arrow.up") { if !NotebookPIN.isLocked(book.id) { export(book) } }
+                                            .disabled(exporting)
                                         ShredMarkButton(store: store, bookID: book.id)
                                     }
                                     Button("Move to trash", systemImage: "trash", role: .destructive) { store.edit(book.id) { $0.deletedAt = Date() } }
@@ -330,7 +334,24 @@ struct LibraryView: View {
                 }.padding(.horizontal, 24).padding(.vertical, 12).background(Palette.desk.opacity(0.95))
             }
             .toolbar(.hidden, for: .navigationBar)
-            .onChange(of: opened) { _, value in if value != nil { searchFocused = false } }
+            .overlay {
+                if exporting {
+                    ProgressView("Preparing PDF…").padding(16)
+                        .background(.regularMaterial, in: Capsule()).allowsHitTesting(false)
+                }
+            }
+            .onChange(of: opened) { _, value in
+                if value != nil {
+                    searchFocused = false
+                    coveredBooks = books
+                    coveredHits = found
+                    coveredLocks = locked
+                } else {
+                    coveredBooks = nil
+                    coveredHits = nil
+                    coveredLocks = nil
+                }
+            }
             .sheet(isPresented: $showCreate) { CreateNotebookView(store: store) { id in
                 if browsingFolders { store.moveNotebook(id, to: currentFolderID) }
                 opened = id
@@ -404,6 +425,20 @@ struct LibraryView: View {
             guard !sizeInputs.isEmpty else { return }
             let sizes = await LibraryFileSizes.measure(sizeInputs, assets: store.assets)
             if !Task.isCancelled { fileSizes = sizes }
+        }
+        .task(id: input, priority: .userInitiated) {
+            guard let input else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(100))
+                let worker = Task.detached(priority: .userInitiated) { NotebookSearch.scan(input) }
+                let result = await withTaskCancellationHandler {
+                    await worker.value
+                } onCancel: {
+                    worker.cancel()
+                }
+                if !Task.isCancelled { searchResult = result }
+            } catch is CancellationError { }
+            catch { }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { Task { await thumbnailRenderer.clear() } }
@@ -484,8 +519,18 @@ struct LibraryView: View {
         openedPageID = nil; openedForReading = false; opened = store.createQuickNote()
     }
     private func export(_ book: Notebook) {
-        do { share = SharedFile(url: try PageRenderer.pdf(book: book, assets: store.assets, warm: store.library.preferences.warmPaper)) }
-        catch { store.error = error.localizedDescription }
+        guard !exporting else { return }
+        let assets = store.assets, warm = store.library.preferences.warmPaper
+        exporting = true
+        Task {
+            defer { exporting = false }
+            do {
+                let url = try await Task.detached(priority: .userInitiated) {
+                    try PageRenderer.pdf(book: book, assets: assets, warm: warm)
+                }.value
+                share = SharedFile(url: url)
+            } catch { store.error = error.localizedDescription }
+        }
     }
 }
 

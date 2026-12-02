@@ -1033,6 +1033,38 @@ struct NotebookPageView: View {
     }
 }
 
+struct NotebookTurnPreview: Equatable {
+    let page: NotePage
+    let frame: CGRect
+    let viewport: CGSize
+    let displayScale: CGFloat
+    let assets: URL
+    let warmPaper: Bool
+
+    func render() -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = true
+        format.scale = min(displayScale, 1440 / max(viewport.width, viewport.height))
+        return UIGraphicsImageRenderer(size: viewport, format: format).image { renderer in
+            UIColor(hex: page.stickyColor ?? "#F9F6EE").setFill()
+            renderer.fill(CGRect(origin: .zero, size: viewport))
+            let context = renderer.cgContext
+            context.translateBy(x: frame.minX, y: frame.minY)
+            context.scaleBy(x: frame.width / page.canvas.size.width, y: frame.height / page.canvas.size.height)
+            PageRenderer.draw(page: page, assets: assets, in: context, warm: warmPaper)
+        }
+    }
+}
+
+private actor NotebookTurnRenderer {
+    static let shared = NotebookTurnRenderer()
+
+    func render(_ preview: NotebookTurnPreview) -> UIImage? {
+        guard !Task.isCancelled else { return nil }
+        return autoreleasepool { preview.render() }
+    }
+}
+
 struct CurlBook: UIViewControllerRepresentable {
     private final class CoverWindowMount: UIView {
         var windowChanged: ((UIWindow?) -> Void)?
@@ -1107,6 +1139,7 @@ struct CurlBook: UIViewControllerRepresentable {
         context.coordinator.scheduleUpdate(controller)
     }
     static func dismantleUIViewController(_ controller: UIPageViewController, coordinator: Coordinator) {
+        coordinator.cancelTurnPreviews()
         if let drag = coordinator.dragTurn { drag.view?.removeGestureRecognizer(drag) }
     }
     /// A stable child container lets the same page canvases move between a
@@ -1308,6 +1341,9 @@ struct CurlBook: UIViewControllerRepresentable {
         private var stickyContact: (size: CGSize, availableBelow: CGFloat)?
         weak var fallbackPan: UIPanGestureRecognizer?
         private var hosts: [UUID: PageHost] = [:]
+        private var turnPreviews: [Int: (request: NotebookTurnPreview, task: Task<Void, Never>, image: UIImage?)] = [:]
+        private weak var exposedPage: UIImageView?
+        private var exposedIndex: Int?
         private(set) var spreadController: SpreadContainer?
         init(_ parent: CurlBook) { self.parent = parent; shownIndex = parent.index }
         private var updateScheduled = false
@@ -1325,23 +1361,23 @@ struct CurlBook: UIViewControllerRepresentable {
         }
         private func update(_ controller: UIPageViewController) {
             guard !transitioning else { return }
-            if updateSpread(controller) { return }
+            if updateSpread(controller) { cancelTurnPreviews(); return }
             configureInput(controller)
-            let ids = parent.store.notebook(parent.bookID)?.pages.map(\.id) ?? []
+            let pages = parent.store.notebook(parent.bookID)?.pages ?? []
             let index = parent.index
-            guard ids.indices.contains(index) else { return }
+            guard pages.indices.contains(index) else { return }
             let currentHost = controller.viewControllers?.first as? PageHost
             let current = currentHost?.pageID
-            if current == ids[index] {
+            if current == pages[index].id {
                 if let currentHost, !parent.session.isActive(pageID: currentHost.pageID, hostID: currentHost.hostID) {
                     activate(currentHost)
                 }
                 currentHost?.refreshCanvasGeometry()
-                currentHost?.view.setNeedsLayout()
+                warmTurnPreviews(around: index, pages: pages, controller: controller)
                 return
             }
             guard let page = page(at: index) else { return }
-            let oldIndex = current.flatMap { ids.firstIndex(of: $0) } ?? shownIndex
+            let oldIndex = current.flatMap { id in pages.firstIndex { $0.id == id } } ?? shownIndex
             parent.session.recordInputEvent("programmatic \(oldIndex)->\(index)")
             shownIndex = index; setTransitioning(true)
             let animate = parent.animated && !UIAccessibility.isReduceMotionEnabled
@@ -1358,26 +1394,57 @@ struct CurlBook: UIViewControllerRepresentable {
                 self.trimHosts(near: self.shownIndex)
             }
         }
-        func turnPreview(page: NotePage, isNew: Bool, viewport: CGSize, displayScale: CGFloat) -> UIImage {
-            var sheet = page
+        private func turnPreview(for index: Int, pages: [NotePage], in controller: UIViewController) -> NotebookTurnPreview? {
+            let viewport = controller.view.bounds.size
+            guard viewport.width > 0, viewport.height > 0, index >= 0, index <= pages.count else { return nil }
+            let isNew = index == pages.count
+            if isNew && parent.session.readOnly { return nil }
+            guard let last = pages.last else { return nil }
+            // The not-yet-inserted sheet uses a stable identity within this notebook.
+            var sheet = isNew ? NotePage(id: parent.bookID, paper: last.paper, layers: [], sizing: .device) : pages[index].pageForDrawing
             if isNew || parent.store.needsDeviceGeometry(bookID: parent.bookID, pageID: sheet.id) {
                 sheet.geometry = parent.store.deviceGeometry(bookID: parent.bookID, viewport: viewport)
                 sheet.sizing = .device
             }
             let frame = hosts[sheet.id]?.cachedDisplayFrame(for: sheet.canvas, in: viewport)
                 ?? sheet.canvas.initialDisplayFrame(in: viewport)
-            let format = UIGraphicsImageRendererFormat()
-            format.opaque = true
-            format.scale = min(displayScale, 1440 / max(viewport.width, viewport.height))
-            return UIGraphicsImageRenderer(size: viewport, format: format).image { renderer in
-                UIColor(hex: sheet.stickyColor ?? "#F9F6EE").setFill()
-                renderer.fill(CGRect(origin: .zero, size: viewport))
-                let context = renderer.cgContext
-                context.translateBy(x: frame.minX, y: frame.minY)
-                context.scaleBy(x: frame.width / sheet.canvas.size.width, y: frame.height / sheet.canvas.size.height)
-                PageRenderer.draw(page: sheet, assets: parent.store.assets, in: context,
-                                  warm: parent.store.library.preferences.warmPaper)
+            return NotebookTurnPreview(page: sheet, frame: frame, viewport: viewport,
+                                       displayScale: controller.view.traitCollection.displayScale, assets: parent.store.assets,
+                                       warmPaper: parent.store.library.preferences.warmPaper)
+        }
+
+        private func warmTurnPreviews(around index: Int, pages: [NotePage], controller: UIViewController) {
+            guard parent.stickyPeel == nil, parent.animated else { cancelTurnPreviews(); return }
+            let adjacent = [index + 1, index - 1]
+            for key in Array(turnPreviews.keys) where !adjacent.contains(key) {
+                turnPreviews.removeValue(forKey: key)?.task.cancel()
             }
+            for destination in adjacent {
+                guard let preview = turnPreview(for: destination, pages: pages, in: controller) else {
+                    turnPreviews.removeValue(forKey: destination)?.task.cancel()
+                    continue
+                }
+                enqueueTurnPreview(preview, for: destination, priority: .utility)
+            }
+        }
+
+        private func enqueueTurnPreview(_ request: NotebookTurnPreview, for index: Int, priority: TaskPriority) {
+            guard turnPreviews[index]?.request != request else { return }
+            turnPreviews[index]?.task.cancel()
+            let task = Task(priority: priority) { [weak self] in
+                guard let image = await NotebookTurnRenderer.shared.render(request), !Task.isCancelled,
+                      let self, self.turnPreviews[index]?.request == request else { return }
+                self.turnPreviews[index]?.image = image
+                if self.exposedIndex == index { self.exposedPage?.image = image }
+            }
+            turnPreviews[index] = (request, task, nil)
+        }
+
+        func cancelTurnPreviews() {
+            for entry in turnPreviews.values { entry.task.cancel() }
+            turnPreviews.removeAll()
+            exposedPage = nil
+            exposedIndex = nil
         }
 
         @objc func dragPage(_ drag: FingerPageTurn) {
@@ -1396,16 +1463,16 @@ struct CurlBook: UIViewControllerRepresentable {
                 let nextIndex = index + (forward ? 1 : -1)
                 let exists = book.pages.indices.contains(nextIndex)
                 guard exists || (forward && !parent.session.readOnly) else { return }
-                let viewport = controller.view.bounds.size
-                guard viewport.width > 0, viewport.height > 0 else { return }
+                guard let request = turnPreview(for: nextIndex, pages: book.pages, in: controller) else { return }
                 let preview = UIImageView()
-                preview.backgroundColor = UIColor(hex: "#F9F6EE")
-                let sheet = exists ? book.pages[nextIndex] : NotePage.devicePaper(book.pages[index].paper)
-                preview.image = turnPreview(page: sheet, isNew: !exists, viewport: viewport,
-                                            displayScale: controller.view.traitCollection.displayScale)
+                preview.backgroundColor = request.warmPaper ? UIColor(hex: "#F9F6EE") : .white
+                enqueueTurnPreview(request, for: nextIndex, priority: .userInitiated)
+                preview.image = turnPreviews[nextIndex]?.image
                 let color = host.view.backgroundColor ?? UIColor(hex: "#F9F6EE")
                 guard let folding = PaperFoldView(surface: controller.view, sign: forward ? -1 : 1, color: color, contact: drag.start, next: preview) else { return }
                 sourcePage = host.pageID
+                exposedPage = preview
+                exposedIndex = nextIndex
                 targetPage = exists ? book.pages[nextIndex].id : nil
                 appending = !exists
                 fold = folding
@@ -1434,6 +1501,7 @@ struct CurlBook: UIViewControllerRepresentable {
                         }
                     }
                     fold.removeFromSuperview(); self.fold = nil
+                    self.exposedPage = nil; self.exposedIndex = nil
                     self.scheduleUpdate(controller)
                 }
             default: break

@@ -1,6 +1,20 @@
 import XCTest
 
 @MainActor final class NotebookPageLinkJourneyTests: XCTestCase {
+    func testEdgeCurlTurnsAnExistingPageAndAddsANewSheet() {
+        continueAfterFailure = false
+        let app = launchNotebookApp()
+        assertPage("Page 1 of 2", in: app)
+        let first = app.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.58))
+        let last = app.coordinate(withNormalizedOffset: CGVector(dx: 0.11, dy: 0.58))
+        first.press(forDuration: 0.10, thenDragTo: last)
+        assertPage("Page 2 of 2", in: app)
+        first.press(forDuration: 0.10, thenDragTo: last)
+        assertPage("Page 3 of 3", in: app)
+        last.press(forDuration: 0.10, thenDragTo: first)
+        assertPage("Page 2 of 3", in: app)
+    }
+
     func testPlacedLinkOpensTargetPageAndBackReturnsToExactSourcePage() {
         continueAfterFailure = false
         let app = launchNotebookApp()

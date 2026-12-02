@@ -1,6 +1,38 @@
 import PhotosUI
 import SwiftUI
 
+private struct ShelfCoverArt: View {
+    let title: String
+    let folder: URL
+    let revision: Int
+    @State private var loaded: (key: Request, image: UIImage)?
+
+    private struct Request: Equatable {
+        let folder: URL
+        let revision: Int
+    }
+
+    var body: some View {
+        let request = Request(folder: folder, revision: revision)
+        Group {
+            if let loaded, loaded.key == request {
+                Image(uiImage: loaded.image).resizable().scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Palette.ink)
+            } else {
+                Text(title).font(.system(size: 20, weight: .medium, design: .serif))
+                    .lineLimit(4).foregroundStyle(Palette.paper).padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .task(id: request, priority: .utility) {
+            let image = await Task.detached(priority: .utility) { Bookshelf.cover(in: request.folder) }.value
+            guard !Task.isCancelled else { return }
+            loaded = image.map { (request, $0) }
+        }
+    }
+}
+
 struct BookshelfView: View {
     private struct BackupShare: Identifiable {
         let id = UUID()
@@ -184,22 +216,8 @@ struct BookshelfView: View {
                 .fill(Palette.accent)
                 .aspectRatio(0.71, contentMode: .fit)
                 .overlay {
-                    if let image = shelf.cover(book) {
-                        GeometryReader { box in
-                            Image(uiImage: image)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: box.size.width, height: box.size.height)
-                        }
-                        .background(Palette.ink)
-                    } else {
-                        Text(book.title)
-                            .font(.system(size: 20, weight: .medium, design: .serif))
-                            .lineLimit(4)
-                            .foregroundStyle(Palette.paper)
-                            .padding(16)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    ShelfCoverArt(title: book.title, folder: shelf.coverLocation(for: book.id),
+                                  revision: shelf.coverRevisions[book.id, default: 0])
                 }
                 .overlay(alignment: .topTrailing) {
                     Text(book.fraction.formatted(.percent.precision(.fractionLength(0))))
