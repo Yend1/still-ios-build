@@ -156,6 +156,7 @@ private struct ShredPaperPicture: Equatable {
         } else {
             motorOn = true
             if inserted { startFeeding() }
+            else { playIdleMotor() }
         }
     }
 
@@ -207,9 +208,13 @@ private struct ShredPaperPicture: Equatable {
         bin.reset()
     }
 
+    private func playIdleMotor() {
+        feedback.play(.idle, enabled: motorOn && store?.library.preferences.haptics == true)
+    }
+
     private func startFeeding() {
         guard timer == nil, let store else { return }
-        feedback.grip(enabled: store.library.preferences.haptics)
+        feedback.play(.shredding, enabled: store.library.preferences.haptics)
         timer = Task { @MainActor [weak self] in
             var previous = ProcessInfo.processInfo.systemUptime
             while !Task.isCancelled {
@@ -274,7 +279,7 @@ private struct ShredPaperPicture: Equatable {
         } else {
             timer?.cancel()
             timer = nil
-            feedback.stop()
+            playIdleMotor()
         }
     }
 
