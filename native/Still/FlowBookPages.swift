@@ -6,6 +6,7 @@ struct FlowBookPages: UIViewControllerRepresentable {
     let book: ReadingBook
     let options: ReadingOptions
     let command: ReadingCommand?
+    let syncRefresh: UUID
     let positionChanged: (ReadingPosition, Double) -> Void
     let toggleControls: () -> Void
     var readingGesture: () -> Void = {}
@@ -51,10 +52,15 @@ final class FlowBookController: UIViewController, UIGestureRecognizerDelegate {
     private var foldStart: ReadingPosition?
     private var foldPage: Page?
     private var foldViewport: [String: Any]?
+    private var syncTask: Task<Void, Never>?
+    private var syncFingerprint: String?
+    private var syncState: ReadingSyncState
+    private var syncDestination: (expected: ReadingPosition, target: ReadingPosition)?
 
     init(_ input: FlowBookPages) {
         self.input = input
         position = input.book.position
+        syncState = .load(book: input.book.id, pairedCode: ReadingSyncService.code)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -102,18 +108,22 @@ final class FlowBookController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     func update(_ current: FlowBookPages) {
+        let refreshSync = input.syncRefresh != current.syncRefresh
         input = current
         if let command = current.command, received != command.id {
             received = command.id
             pending = command.action
         }
         schedule()
+        if refreshSync { requestReadingSync() }
     }
 
     func stop() {
         stopped = true
         archive.web.configuration.userContentController.removeScriptMessageHandler(forName: "stillBook")
         task?.cancel()
+        // Let a locally saved page turn finish uploading during a quick handoff.
+        if syncState.pending == nil { syncTask?.cancel() }
         foldTask?.cancel(); fold?.removeFromSuperview(); fold = nil
     }
 
@@ -126,7 +136,7 @@ final class FlowBookController: UIViewController, UIGestureRecognizerDelegate {
 
     private func schedule() {
         guard fold == nil, task == nil, isViewLoaded, !stopped, !failedToOpen, viewport.width > 1, viewport.height > 1,
-              !opened || pending != nil || reflow || marksNeedSync || tool != input.options.tool else { return }
+              !opened || pending != nil || syncDestination != nil || reflow || marksNeedSync || tool != input.options.tool else { return }
         task = Task { [weak self] in
             guard let self else { return }
             do {
@@ -198,6 +208,7 @@ final class FlowBookController: UIViewController, UIGestureRecognizerDelegate {
             layoutSize = size
             layoutOptions = config
             publish()
+            requestReadingSync()
         }
         if let action = pending {
             pending = nil
@@ -206,6 +217,14 @@ final class FlowBookController: UIViewController, UIGestureRecognizerDelegate {
             case .jump(let target, let anchor):
                 try await layout(target, anchor: anchor, options: input.options, viewport: viewport)
                 if anchor == nil { position.offset = target.offset }
+                publish(userMoved: true)
+            }
+        }
+        if let synced = syncDestination {
+            syncDestination = nil
+            if position == synced.expected, syncState.pending == nil {
+                try await layout(synced.target, options: input.options, viewport: viewport)
+                position = synced.target
                 publish()
             }
         }
@@ -252,7 +271,7 @@ final class FlowBookController: UIViewController, UIGestureRecognizerDelegate {
         if let previous, let next = try? await snapshot() {
             await animate(from: previous, to: next, forward: (delta > 0) != input.book.rightToLeft)
         }
-        if !interactive { publish() }
+        if !interactive { publish(userMoved: true) }
     }
 
     private func snapshot() async throws -> UIImage {
@@ -291,8 +310,68 @@ final class FlowBookController: UIViewController, UIGestureRecognizerDelegate {
         curl.removeFromParent()
     }
 
-    private func publish() {
+    private func publish(userMoved: Bool = false) {
         if let page { input.positionChanged(position, page.fraction) }
+        guard userMoved, page?.fixed == false, input.book.format == .epub, !ReadingSyncService.code.isEmpty else { return }
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let changedAt = max(now, max(syncState.lastSync, syncState.pending?.changedAt ?? 0) + 1)
+        syncState.pending = .init(position: position, changedAt: changedAt)
+        syncState.save(book: input.book.id)
+        requestReadingSync()
+    }
+
+    private func requestReadingSync() {
+        guard let pairing = ReadingSyncService.pairing, input.book.format == .epub, page?.fixed == false, syncTask == nil,
+              !stopped || syncState.pending != nil else { return }
+        let queued = syncState.pending
+        let local = position
+        syncTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.syncTask = nil
+                if let next = self.syncState.pending, next != queued { self.requestReadingSync() }
+            }
+            do {
+                let id: String
+                if let existing = self.syncFingerprint { id = existing }
+                else {
+                    id = try await ReadingSyncService.fingerprint(self.input.shelf.source(self.input.book))
+                    self.syncFingerprint = id
+                }
+                let source = queued?.position ?? local
+                let anchor: ReadingSyncService.Envelope<ReadingSyncAnchor> = try await self.archive.decode(
+                    "return StillBook.syncAnchor(section, offset)", ["section": source.section, "offset": source.offset]
+                )
+                guard let anchor = anchor.value else { return }
+                let proposed = ReadingSyncBookmark(anchor: anchor, changedAt: queued?.changedAt ?? 0)
+                let remote = try await ReadingSyncService.exchange(id: id, pairing: pairing, bookmark: proposed)
+                try Task.checkCancellation()
+                guard ReadingSyncService.pairing == pairing, self.syncState.pending == queued,
+                      remote.changedAt >= self.syncState.lastSync, remote.length == anchor.length,
+                      remote.signature == anchor.signature else { return }
+                let acceptedLocal = remote.changedAt == proposed.changedAt && remote.offset == proposed.offset
+                var destination: ReadingPosition?
+                if !acceptedLocal {
+                    guard !self.stopped else { return }
+                    let result: ReadingSyncService.Envelope<ReadingPosition> = try await self.archive.decode(
+                        "return StillBook.syncPosition(anchor)", ["anchor": remote.arguments]
+                    )
+                    guard let target = result.value, !self.stopped, self.syncState.pending == queued else { return }
+                    destination = target
+                }
+                let persisted = ReadingSyncState.load(book: self.input.book.id, pairedCode: pairing.code)
+                guard persisted.pending == queued, persisted.lastSync <= remote.changedAt else { return }
+                if let destination, self.position == local, destination != local {
+                    self.syncDestination = (local, destination)
+                }
+                self.syncState.lastSync = remote.changedAt
+                self.syncState.pending = nil
+                self.syncState.save(book: self.input.book.id)
+                self.schedule()
+            } catch {
+                // The bookshelf already saved the page. Retry the queued move on the next refresh.
+            }
+        }
     }
 
     func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
@@ -426,7 +505,7 @@ final class FlowBookController: UIViewController, UIGestureRecognizerDelegate {
         foldPage = nil
         foldViewport = nil
         if let failure { input.onError(failure.localizedDescription) }
-        else if completed { publish() }
+        else if completed { publish(userMoved: true) }
         schedule()
     }
 

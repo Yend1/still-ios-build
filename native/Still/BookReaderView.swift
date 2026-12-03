@@ -87,6 +87,8 @@ enum ReadingPageLayout: String, CaseIterable, Identifiable {
 struct BookReaderView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scene
+    @AppStorage(ReadingSyncService.pairingKey) private var readingSyncCode = ""
+    @State private var readingSyncRefresh = UUID()
     @ObservedObject var shelf: Bookshelf
     let book: ReadingBook
     @State private var rainOwner = UUID()
@@ -124,7 +126,7 @@ struct BookReaderView: View {
     var body: some View {
         Group {
             if isText {
-                FlowBookPages(shelf: shelf, book: book, options: options, command: command,
+                FlowBookPages(shelf: shelf, book: book, options: options, command: command, syncRefresh: readingSyncRefresh,
                               positionChanged: savePosition, toggleControls: toggleControls, readingGesture: { controls = false },
                               outlineChanged: { outline = $0 }, searchAvailable: { textSearch = $0 },
                               onError: { readError = $0; controls = true })
@@ -173,6 +175,14 @@ struct BookReaderView: View {
             } else { RainPlayback.shared.stop(for: rainOwner) }
         }
         .onChange(of: rainVolume) { _, volume in RainPlayback.shared.setVolume(volume, for: rainOwner) }
+        .task(id: scene == .active && book.format == .epub && !readingSyncCode.isEmpty) {
+            guard scene == .active, book.format == .epub, !readingSyncCode.isEmpty else { return }
+            while !Task.isCancelled {
+                readingSyncRefresh = UUID()
+                do { try await Task.sleep(for: .seconds(15)) }
+                catch { return }
+            }
+        }
     }
 
     private var topControls: some View {

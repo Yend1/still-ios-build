@@ -47,6 +47,7 @@ struct BookshelfView: View {
     @State private var importTask: Task<Void, Never>?
     @State private var backingUp = false
     @State private var backupShare: BackupShare?
+    @State private var showingReadingSync = false
     @State private var backupDirectory: URL?
     @State private var editing: ReadingBook?
     @State private var reading: ReadingBook?
@@ -137,6 +138,7 @@ struct BookshelfView: View {
                         Menu("Try a sample", systemImage: "book", content: { sampleChoices })
                         Button("Back up books", systemImage: "externaldrive") { exportBackups() }
                             .disabled(shelf.books.isEmpty)
+                        Button("PageLock sync", systemImage: "arrow.triangle.2.circlepath") { showingReadingSync = true }
                     }
                     .disabled(importTask != nil)
                     Button("Add books", systemImage: "plus") { importing = true }
@@ -159,6 +161,7 @@ struct BookshelfView: View {
             .fileImporter(isPresented: $importing, allowedContentTypes: BookFormat.fileTypes,
                           allowsMultipleSelection: true, onCompletion: importFiles)
             .sheet(item: $editing) { BookSettingsView(shelf: shelf, book: $0) }
+            .sheet(isPresented: $showingReadingSync) { ReadingSyncSettings() }
             .sheet(item: $backupShare, onDismiss: removeTemporaryBackups) { share in
                 ActivitySheet(items: share.files)
             }
