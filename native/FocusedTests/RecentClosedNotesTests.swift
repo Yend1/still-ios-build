@@ -17,7 +17,9 @@ import XCTest
         XCTAssertFalse(StickyPeelPolicy.shouldFile(progress: 0.08, velocity: 0, cancelled: false))
         XCTAssertFalse(StickyPeelPolicy.shouldFile(progress: -0.42, velocity: -1.8, cancelled: false))
         XCTAssertFalse(StickyPeelPolicy.shouldFile(progress: 0.04, velocity: 2.5, cancelled: false))
-        XCTAssertFalse(StickyPeelPolicy.shouldFile(progress: 0.43, velocity: -1.0, cancelled: false))
+        XCTAssertTrue(StickyPeelPolicy.shouldFile(progress: 0.43, velocity: -1.0, cancelled: false))
+        XCTAssertTrue(StickyPeelPolicy.shouldFile(progress: 0.14, velocity: -1.0, cancelled: false, peak: 0.20))
+        XCTAssertFalse(StickyPeelPolicy.shouldFile(progress: 0.03, velocity: -1.0, cancelled: false, peak: 0.20))
         XCTAssertFalse(StickyPeelPolicy.shouldFile(progress: 0.88, velocity: 0, cancelled: true))
     }
 

@@ -13,6 +13,7 @@ final class FingerPageTurn: UIGestureRecognizer {
     private(set) var current = CGPoint.zero
     var travel: CGFloat { displacement(at: current) }
     private(set) var velocity: CGFloat = 0
+    private(set) var peakDownwardTravel: CGFloat = 0
     private var previousTime: TimeInterval = 0
     private var tracked: UITouch?
     private var windowStart: CGPoint?
@@ -68,6 +69,7 @@ final class FingerPageTurn: UIGestureRecognizer {
         let elapsed = touch.timestamp - previousTime
         if elapsed > 0 { velocity = (displacement(at: point) - travel) / CGFloat(elapsed) }
         current = point
+        if tracksMovingSheet { peakDownwardTravel = max(peakDownwardTravel, travel) }
         previousTime = touch.timestamp
         state = state == .possible ? .began : .changed
     }
@@ -81,7 +83,7 @@ final class FingerPageTurn: UIGestureRecognizer {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         state = state == .possible ? .failed : .cancelled
     }
-    override func reset() { super.reset(); tracked = nil; windowStart = nil; current = start; velocity = 0 }
+    override func reset() { super.reset(); tracked = nil; windowStart = nil; current = start; velocity = 0; peakDownwardTravel = 0 }
 }
 
 /// Both sides of the moving sheet use the outgoing page. The space beyond

@@ -21,7 +21,13 @@ import XCTest
         XCTAssertFalse(card.exists, "Returning to the library while closed triggered the same fold again")
     }
 
-    func testOpenColdLaunchShowsLibrary() { assertLibrary(posture: "flat") }
+    func testOpenColdLaunchShowsLibrary() {
+        let start = ProcessInfo.processInfo.systemUptime
+        let app = launch(posture: "flat")
+        tapButton("Open Index", in: app)
+        waitForHittable(app.buttons["Show tools"], in: app)
+        print(String(format: "STILL_LAUNCH_TO_OPEN_EDITOR_SECONDS %.3f (includes XCTest launch and tap)", ProcessInfo.processInfo.systemUptime - start))
+    }
     func testUnavailableHingeDoesNotBlockLibrary() { assertLibrary(posture: "unavailable") }
 
     func testOnlyNotebookWithPINPromptsAfterReturningToStill() {

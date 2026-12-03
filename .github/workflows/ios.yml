@@ -1,5 +1,5 @@
 name: Build and test Still
-run-name: Still Build 34
+run-name: Still Build 35
 on:
   workflow_dispatch:
     inputs:
@@ -31,13 +31,13 @@ jobs:
         run: |
           bash scripts/build-ios-device.sh
           mkdir -p dist
-          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-34-unsigned.ipa
+          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-35-unsigned.ipa
           cp native/build/device.*/device-build.json dist/
-          unzip -tq dist/Still-Build-34-unsigned.ipa
-          cd dist && shasum -a 256 Still-Build-34-unsigned.ipa > SHA256SUMS.txt
+          unzip -tq dist/Still-Build-35-unsigned.ipa
+          cd dist && shasum -a 256 Still-Build-35-unsigned.ipa > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Still-Build-34
+          name: Still-Build-35
           path: dist/
           if-no-files-found: error
           retention-days: 3
@@ -73,7 +73,11 @@ jobs:
           elif [[ "${{ inputs.task }}" == launch-update ]]; then
             test_args+=(-only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testOpenColdLaunchShowsLibrary
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testUnavailableHingeDoesNotBlockLibrary
-                       -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testClosedColdLaunchOpensHandwritingDirectlyAndCanReturnToLibrary)
+                       -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testClosedColdLaunchOpensHandwritingDirectlyAndCanReturnToLibrary
+                       -only-testing:StillFocusedTests/RecentClosedNotesTests
+                       -only-testing:StillFocusedTests/NotebookNavigationPerformanceTests/testNavigationHandsOffPendingEditsAndPreservesNewestStateOnReopen
+                       -only-testing:StillFocusedUITests/ClosedStickyShelfJourneyTests/testRecordLandscapeNoteChange
+                       -only-testing:StillFocusedUITests/ClosedStickyShelfJourneyTests/testLandscapeCoverFitsAndARecentNoteCanReopen)
           elif [[ "${{ inputs.task }}" == performance-tests ]]; then
             test_args+=(-only-testing:StillFocusedUITests/NotebookPageLinkJourneyTests/testEdgeCurlTurnsAnExistingPageAndAddsANewSheet)
           elif [[ "${{ inputs.task }}" == performance-update ]]; then

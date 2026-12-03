@@ -14,10 +14,13 @@ enum StickyPeelPolicy {
             || abs(old.height - new.height) > max(12, old.height * 0.08)
     }
     /// Distances are fractions of the initial sheet height, positive toward the bottom of the screen.
-    static func shouldFile(progress: CGFloat, velocity: CGFloat, cancelled: Bool, availableBelow: CGFloat = 1) -> Bool {
-        guard !cancelled, progress.isFinite, velocity.isFinite, availableBelow.isFinite, velocity > -0.65 else { return false }
+    static func shouldFile(progress: CGFloat, velocity: CGFloat, cancelled: Bool, availableBelow: CGFloat = 1, peak: CGFloat = 0) -> Bool {
+        guard !cancelled, progress.isFinite, velocity.isFinite, availableBelow.isFinite else { return false }
         let threshold = min(0.16, max(0.065, availableBelow * 0.62))
-        return progress >= threshold || (progress >= 0.06 && velocity >= 0.9)
+        // Once clear of the tape, a wobble at lift-off cannot reattach the sheet.
+        // Bringing it deliberately back to the tape still cancels.
+        if max(peak, progress) >= threshold { return progress >= threshold * 0.5 }
+        return progress >= 0.06 && velocity >= 0.9
     }
 }
 
@@ -144,8 +147,6 @@ private struct DownwardPaperPeel: AnimatableModifier {
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
             .clipShape(edge)
-            .rotation3DEffect(.degrees(-6.5 * Double(flex)), axis: (x: 1, y: 0, z: 0),
-                              anchor: .top, perspective: 0.38)
             .shadow(color: .black.opacity(Double(flex) * 0.20), radius: 5 * flex, y: 4 * flex)
             .offset(y: height * travel)
     }

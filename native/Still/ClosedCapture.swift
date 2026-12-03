@@ -76,6 +76,20 @@ struct ClosedStickySlots: Codable, Equatable {
     }
 }
 
+private struct ClosedStickyLandscapeFit: ViewModifier {
+    let ratio: CGFloat?
+    func body(content: Content) -> some View {
+        // Keep the same editor identity across rotation, including for older portrait notes.
+        GeometryReader { proxy in
+            let available = proxy.size
+            let width = ratio.map { min(available.width, available.height * $0) } ?? available.width
+            let height = ratio.map { width / $0 } ?? available.height
+            content.frame(width: width, height: height)
+                .position(x: available.width / 2, y: available.height / 2)
+        }
+    }
+}
+
 struct StickyEditorBusyKey: PreferenceKey {
     static let defaultValue = false
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = nextValue() || value }
@@ -109,7 +123,9 @@ struct ClosedStickyStack: View {
             // Both orientations keep the same editor instance, its selection and its Pencil session.
             let layout = compact ? AnyLayout(HStackLayout(spacing: inset * 1.3)) : AnyLayout(VStackLayout(spacing: gap))
             layout {
-                activeCard(coverHeight: size.height).frame(height: compact ? contentHeight : heroHeight)
+                activeCard(coverHeight: size.height, landscape: compact)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: compact ? contentHeight : heroHeight)
                     .zIndex(1)
                 recentShelf(recent, width: shelfWidth, height: shelfHeight, vertical: compact)
                     .frame(width: compact ? shelfWidth : nil, height: shelfHeight, alignment: .top)
@@ -134,7 +150,7 @@ struct ClosedStickyStack: View {
         .onChange(of: automaticCaptureAllowed) { _, _ in finishReturnIfReady(busy: editorsBusy) }
     }
 
-    @ViewBuilder private func activeCard(coverHeight: CGFloat) -> some View {
+    @ViewBuilder private func activeCard(coverHeight: CGFloat, landscape: Bool) -> some View {
         if let id = store.library.closedStickySlots?.top, let book = store.notebook(id),
            book.kind == .quickNote, book.deletedAt == nil, !NotebookPIN.isLocked(id), !book.pages.isEmpty {
             let page = book.pages[min(max(0, book.lastPage), book.pages.count - 1)]
@@ -146,6 +162,8 @@ struct ClosedStickyStack: View {
             }) { motion in
                 EditorView(store: store, bookID: id, stickySlot: .top, stickyPeel: motion, closeToLibrary: closeToLibrary)
             }
+            .modifier(ClosedStickyLandscapeFit(ratio: landscape ? (page.geometry?.aspectRatio ?? (page.canAdoptViewport ? 1 : page.canvas.aspectRatio)) : nil))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .id(id)
             .transition(.identity)
             .accessibilityElement(children: .contain)
@@ -173,22 +191,39 @@ struct ClosedStickyStack: View {
                     .font(.footnote).foregroundStyle(Color(hex: "#5E5951"))
                     .frame(maxWidth: .infinity, minHeight: min(itemHeight, 52), alignment: .leading)
             } else {
-                ScrollView(vertical ? .vertical : .horizontal) {
-                    if vertical {
-                        LazyVStack(spacing: 12) {
-                            ForEach(notes) { note in recentButton(note, width: itemWidth, height: itemHeight) }
+                if vertical {
+                    GeometryReader { rail in
+                        let inset: CGFloat = 7
+                        let rowHeight = max(1, (rail.size.height - 2 * inset - 24) / 3)
+                        ScrollView(.vertical) {
+                            LazyVStack(spacing: 0) {
+                                ForEach(stride(from: 0, to: notes.count, by: 3).map { $0 }, id: \.self) { start in
+                                    VStack(spacing: 12) {
+                                        ForEach(notes[start..<min(start + 3, notes.count)]) { note in
+                                            recentButton(note, width: min(rail.size.width * 0.77, rowHeight / 0.83),
+                                                         height: min(rowHeight, rail.size.width * 0.77 * 0.83))
+                                        }
+                                    }
+                                    .padding(.vertical, inset)
+                                    .frame(width: rail.size.width, height: rail.size.height, alignment: .top)
+                                }
+                            }
                         }
-                        .padding(.vertical, 5)
-                    } else {
+                        .scrollTargetBehavior(.paging)
+                        .scrollIndicators(.hidden)
+                        .disabled(editorsBusy)
+                    }
+                } else {
+                    ScrollView(.horizontal) {
                         LazyHStack(spacing: gap) {
                             ForEach(notes) { note in recentButton(note, width: itemWidth, height: itemHeight) }
                         }
                         .padding(.vertical, 5)
                     }
+                    .scrollIndicators(.hidden)
+                    .frame(maxHeight: itemHeight + 10)
+                    .disabled(editorsBusy)
                 }
-                .scrollIndicators(.hidden)
-                .frame(maxHeight: vertical ? .infinity : itemHeight + 10)
-                .disabled(editorsBusy)
             }
         }
         .accessibilityElement(children: .contain)

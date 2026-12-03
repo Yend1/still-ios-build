@@ -1192,6 +1192,7 @@ struct CurlBook: UIViewControllerRepresentable {
         let scroll = UIScrollView()
         private var previousFit: CGFloat = 0
         private var previousWidthFit: Bool?
+        private var previousViewport: CGSize = .zero
         var allowsLandscapeWidthFit = true {
             didSet {
                 if oldValue != allowsLandscapeWidthFit, isViewLoaded { view.setNeedsLayout() }
@@ -1276,7 +1277,8 @@ struct CurlBook: UIViewControllerRepresentable {
             let viewport = scroll.bounds.size
             measurePaper(in: viewport)
             let widthFit = allowsLandscapeWidthFit && viewport.width > viewport.height
-            let presentationChanged = previousWidthFit != widthFit
+            let presentationChanged = previousWidthFit != widthFit || (!allowsLandscapeWidthFit && previousViewport != viewport)
+            previousViewport = viewport
             let fullPageScale = canvasGeometry.fitScale(in: viewport)
             let fit = canvasGeometry.fitScale(in: viewport, fillWidth: widthFit)
             if presentationChanged || abs(fit - previousFit) > 0.001
@@ -1539,10 +1541,9 @@ struct CurlBook: UIViewControllerRepresentable {
                 return
             }
             stickyContact = nil
-            let pulledSideways = abs(drag.current.x - drag.start.x) > drag.travel * 1.25
             let commit = StickyPeelPolicy.shouldFile(progress: progress, velocity: drag.velocity / initial.size.height,
-                                                     cancelled: resized || drag.state != .ended || pulledSideways,
-                                                     availableBelow: initial.availableBelow)
+                                                     cancelled: resized || drag.state != .ended,
+                                                     availableBelow: initial.availableBelow, peak: drag.peakDownwardTravel / initial.size.height)
             parent.session.recordCoverInput("lift \(Int(progress * 100))% \(commit ? "file" : "return")")
             apply(.release(progress: progress, commit: commit))
         }

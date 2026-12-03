@@ -162,7 +162,7 @@ enum NotebookToolbarTool: Equatable {
                          stickyInputEnabled: automaticCaptureAllowed && !navigationBusy && toolPalette == nil,
                          stickyControlFrames: toolsHidden ? [toggleFrame] : [toggleFrame, paletteFrame],
                          stickyToolbarVisible: !toolsHidden)
-                    .ignoresSafeArea(.container)
+                    .ignoresSafeArea(.container, edges: stickySlot == nil ? .all : [])
                     .allowsHitTesting(!recognizing)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 PaperDisplayOverlay().ignoresSafeArea(.container)

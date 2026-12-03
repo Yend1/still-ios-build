@@ -35,7 +35,12 @@ import XCTest
         print(String(format: "STILL_NAVIGATION_MS fullSave=%.2f mark=%.2f recent=%.2f return=%.2f resume=%.2f",
                      fullSave, mark, recent, returnToLibrary, resume))
         XCTAssertTrue(store.isMarkedForShredding(bookID: books[0].id))
-        let reopened = NotebookStore(root: root, seed: false)
+        let reopened = NotebookStore(root: root, seed: false, deferLoading: true)
+        let readStart = ProcessInfo.processInfo.systemUptime
+        await reopened.loadForLaunch()
+        print(String(format: "STILL_LAUNCH_LIBRARY_MS %.2f (130 notebooks, 1026 pages)",
+                     (ProcessInfo.processInfo.systemUptime - readStart) * 1000))
+        XCTAssertFalse(reopened.isLoading)
         XCTAssertNil(reopened.error)
         XCTAssertEqual(reopened.library.notebooks.count, 130)
         XCTAssertEqual(reopened.library.closedStickySlots?.top, original)

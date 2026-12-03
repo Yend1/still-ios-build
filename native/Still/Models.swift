@@ -23,14 +23,28 @@ struct InkLayer: Identifiable, Codable, Equatable {
         data = drawing.dataRepresentation()
         inkTypes = drawing.strokes.map { $0.ink.inkType.rawValue }
     }
+    private static let supportedInkTypes: [PKInkingTool.InkType] = [.pen, .pencil, .marker, .monoline, .fountainPen, .watercolor, .crayon]
+    private static let supportedInkNames = Set(supportedInkTypes.map(\.rawValue))
+
+    func validateNativeInk() throws {
+        if data.isEmpty {
+            guard inkTypes?.isEmpty != false else { throw HighlighterError.invalid }
+            return
+        }
+        let drawing = try PKDrawing(data: data)
+        if let inkTypes {
+            guard inkTypes.count == drawing.strokes.count, inkTypes.allSatisfy(Self.supportedInkNames.contains)
+            else { throw HighlighterError.invalid }
+        }
+    }
+
     func decodedDrawing() throws -> PKDrawing {
         var drawing = data.isEmpty ? PKDrawing() : try PKDrawing(data: data)
         guard let inkTypes else { return drawing } // Existing backups remain readable.
         guard inkTypes.count == drawing.strokes.count else { throw HighlighterError.invalid }
         var strokes = drawing.strokes
-        let supported: [PKInkingTool.InkType] = [.pen, .pencil, .marker, .monoline, .fountainPen, .watercolor, .crayon]
         for index in strokes.indices {
-            guard let type = supported.first(where: { $0.rawValue == inkTypes[index] }) else { throw HighlighterError.invalid }
+            guard let type = Self.supportedInkTypes.first(where: { $0.rawValue == inkTypes[index] }) else { throw HighlighterError.invalid }
             if strokes[index].ink.inkType != type {
                 // Mutate only the ink. Retain native path, mask, transform,
                 // random seed, and any other PencilKit stroke attributes.

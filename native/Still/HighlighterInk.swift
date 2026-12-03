@@ -128,7 +128,7 @@ extension InkLayer {
                 guard stroke.isValid, stroke.points.count <= 1_000_000-points else { throw HighlighterError.invalid }
                 points += stroke.points.count
             }
-        } else { _ = try decodedDrawing() }
+        } else { try validateNativeInk() }
     }
 }
 
