@@ -19,7 +19,12 @@ enum PageRenderer {
         let scale = InkRasterResolution.scale(for: rect.size, requested: scale)
         let key = "\(layer.id)-\(layer.data.hashValue)-\(rect)-\(scale)" as NSString
         if let entry = inkCache.object(forKey: key), entry.data == layer.data, entry.inkTypes == layer.inkTypes { return entry.image }
-        let image = layer.drawing.image(from: rect, scale: scale)
+        // Notebook paper keeps its color in every appearance. Render the same
+        // PencilKit ink on a background worker as on the live paper canvas.
+        var image = UIImage()
+        UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
+            image = layer.drawing.image(from: rect, scale: scale)
+        }
         let imageCost = image.cgImage.map { $0.bytesPerRow * $0.height }
             ?? Int(ceil(rect.width * scale) * ceil(rect.height * scale) * 4)
         inkCache.setObject(CachedInk(data: layer.data, inkTypes: layer.inkTypes, image: image), forKey: key,

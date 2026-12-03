@@ -44,6 +44,43 @@ import XCTest
         XCTAssertTrue(StickyPeelPolicy.resized(from: portraitCard, to: CGSize(width: 339, height: 399)))
     }
 
+    func testRecentRendersTheSameBlackWhiteAndRedInkInDarkAppearance() throws {
+        var page = NotePage(stickyColor: "#FFAEBD", paper: .blank, geometry: .init(width: 300, height: 300))
+        let colors: [UIColor] = [UIColor(hex: "#292B27"), UIColor(hex: "#FFFFFF"), UIColor(hex: "#BA382B")]
+        let strokes = try colors.enumerated().map { index, color in
+            let y = CGFloat(65 + index * 75)
+            var pen = BallpointStroke(width: 27, color: color, startTime: 0)
+            for step in 0...10 {
+                pen.append(at: CGPoint(x: CGFloat(40 + step * 20), y: y), time: Double(step) / 35,
+                           pressure: 0.7, azimuth: 0, altitude: .pi / 2)
+            }
+            return try XCTUnwrap(pen.stroke())
+        }
+        page.layers[0].setDrawing(PKDrawing(strokes: strokes))
+        let request = LibraryCoverRequest(stickyPage: page, stock: "#FFAEBD", assets: root, warm: true)
+        var dark: UIImage?
+        UITraitCollection(userInterfaceStyle: .dark).performAsCurrent { dark = request.render() }
+
+        func containsInk(_ y: Int, where check: (UInt8, UInt8, UInt8) -> Bool) throws {
+            let image = try XCTUnwrap(dark?.cgImage)
+            let crop = try XCTUnwrap(image.cropping(to: CGRect(x: 90, y: y - 10, width: 120, height: 20)))
+            let pixels = try XCTUnwrap(CGContext(data: nil, width: crop.width, height: crop.height, bitsPerComponent: 8,
+                bytesPerRow: crop.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+            pixels.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+            let bytes = try XCTUnwrap(pixels.data).assumingMemoryBound(to: UInt8.self)
+            let matching = stride(from: 0, to: crop.width * crop.height * 4, by: 4).filter {
+                check(bytes[$0], bytes[$0 + 1], bytes[$0 + 2])
+            }.count
+            XCTAssertGreaterThan(matching, 30, "Incorrect stored ink color at height \(y)")
+        }
+
+        try containsInk(65) { r, g, b in r < 90 && g < 90 && b < 90 }
+        try containsInk(140) { r, g, b in r > 242 && g > 242 && b > 242 }
+        try containsInk(215) { r, g, b in r > 125 && r < 215 && g < 100 && b < 100 }
+        XCTAssertEqual(NotebookCanvasHost(frame: .zero).canvas.overrideUserInterfaceStyle, .light)
+    }
+
     func testThumbnailFitsPageAndShowsPencilFinelinerAndHighlightAtTheirPageCoordinates() async throws {
         var page = NotePage(stickyColor: "#FFFFFF", paper: .blank)
         let pencilPath = [CGPoint(x: 82, y: 140), CGPoint(x: 305, y: 140)]

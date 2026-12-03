@@ -406,6 +406,7 @@ final class NotebookCanvasHost: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        canvas.overrideUserInterfaceStyle = .light
         canvas.delaysContentTouches = false
         canvas.canCancelContentTouches = false
         canvas.frame = bounds
