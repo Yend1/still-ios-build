@@ -63,7 +63,7 @@ private struct ShredPaperPicture: Equatable {
         self.store = store
         let entries = store.shredBinEntries
         let references = Dictionary(entries.map { ($0.seed, $0) }, uniquingKeysWith: { _, last in last })
-        bin.restore(entries.map { .init(seed: $0.seed, progress: CGFloat($0.consumedFraction), thumbnail: nil) }) { seed in
+        bin.restore(entries.map { .init(seed: $0.seed, progress: CGFloat($0.consumedFraction), clearedThrough: CGFloat($0.clearedThrough)) }) { seed in
             guard let entry = references[seed],
                   let page = store.shredOriginal(bookID: entry.bookID, pageID: entry.pageID) else { return nil }
             return ShredPaperPicture(original: page, live: nil, remaining: 1, assets: store.assets,
@@ -71,6 +71,16 @@ private struct ShredPaperPicture: Equatable {
         }
         binCount = entries.count
         refreshQueue()
+    }
+
+    func emptyBin() throws {
+        guard let store else { return }
+        try store.emptyShredderBin()
+        bin.reset()
+        binCount = store.shredBinEntries.count
+        if inserted, let item = active?.first, let image {
+            bin.beginPage(image, seed: item.seed, startingAt: CGFloat(progress))
+        }
     }
 
     private func refreshQueue(prefer pageID: UUID? = nil) {
@@ -241,7 +251,7 @@ private struct ShredPaperPicture: Equatable {
                     try store.commitShredderCut(prepared, synchronously: false)
                     self.checkpoint = nil
                     self.wroteDuringFeed = true
-                    if self.saved == 0 { self.binCount += 1 }
+                    if self.saved <= (cut.prior?.clearedThrough ?? 0) { self.binCount += 1 }
                     self.saved = value
                     if value == 1 { self.finishSheet(item) }
                     else if !self.motorOn { self.enqueueCheckpoint(item, to: self.progress) }
@@ -274,7 +284,7 @@ private struct ShredPaperPicture: Equatable {
             if progress <= saved { return true }
             try store.advanceShredding(bookID: item.bookID, pageID: item.pageID, to: progress)
             wroteDuringFeed = false
-            if saved == 0 { binCount = store.shredBinEntries.count }
+            binCount = store.shredBinEntries.count
             saved = progress
             return true
         } catch {

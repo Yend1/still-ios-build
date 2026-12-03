@@ -72,6 +72,7 @@ private struct ShredderBundle: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drawerOpen = false
+    @State private var confirmingEmptyBin = false
     @State private var binMessage: String?
     @State private var held: CGPoint?
     @State private var pull: CGSize?
@@ -163,6 +164,16 @@ private struct ShredderBundle: View {
                     .accessibilityLabel("Collected paper strips")
                 if let binMessage { Text(binMessage).font(.footnote) }
                 if run.binCount > 0 {
+                    Button("Empty Bin", role: .destructive) { confirmingEmptyBin = true }
+                        .confirmationDialog("Empty the paper bin?", isPresented: $confirmingEmptyBin, titleVisibility: .visible) {
+                            Button("Empty Bin", role: .destructive) {
+                                do { try run.emptyBin(); binMessage = nil }
+                                catch { binMessage = error.localizedDescription }
+                            }
+                            Button("Cancel", role: .cancel) { }
+                        } message: {
+                            Text("Discard all strips in the bin? Partially shredded pages keep their remaining paper.")
+                        }
                     Menu("Recover original", systemImage: "arrow.uturn.backward") {
                         ForEach(recoveryChoices) { entry in
                             let wholeBook = store.notebook(entry.bookID)?.deletedAt != nil

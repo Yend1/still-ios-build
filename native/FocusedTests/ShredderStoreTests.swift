@@ -16,6 +16,24 @@ import XCTest
         return PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: points, creationDate: Date()))
     }
 
+    func testEmptyBinPreservesRemnantAndResumesAfterClearedCut() throws {
+        let store = NotebookStore(root: root, seed: false)
+        let book = Notebook(), pageID = book.pages[0].id
+        store.library = Library(notebooks: [book])
+        try store.markForShredding(bookID: book.id, pageID: pageID)
+        try store.advanceShredding(bookID: book.id, pageID: pageID, to: 0.4)
+        let remnant = store.notebook(book.id)?.pages.first
+        try store.emptyShredderBin()
+        let reopened = NotebookStore(root: root, seed: false)
+        XCTAssertTrue(reopened.shredBinEntries.isEmpty)
+        XCTAssertEqual(reopened.notebook(book.id)?.pages.first, remnant)
+        XCTAssertEqual(reopened.shredQueue.first?.progress, 0.4)
+        try reopened.advanceShredding(bookID: book.id, pageID: pageID, to: 0.7)
+        let entry = try XCTUnwrap(reopened.shredBinEntries.first)
+        XCTAssertEqual(entry.clearedThrough, 0.4)
+        XCTAssertEqual(entry.consumedFraction, 0.7)
+    }
+
     func testDivergentSyncKeepsRemoteMarksAndCopiesConflictingNotebookQueues() throws {
         let book = Notebook(title: "Two sheets", pages: [NotePage(), NotePage()])
         let other = Notebook(title: "Third sheet", pages: [NotePage()])

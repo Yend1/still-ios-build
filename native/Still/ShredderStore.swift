@@ -18,6 +18,7 @@ struct ShredBinEntry: Identifiable, Equatable {
     let title: String
     let pageNumber: Int
     let consumedFraction: Double
+    let clearedThrough: Double
     let revision: Int
     var id: UUID { pageID }
     var notebookID: UUID { bookID }
@@ -37,6 +38,7 @@ struct ShredderLedger: Codable, Equatable {
         var pageNumber: Int
         var bundleID: UUID?
         var fraction: Double = 0
+        var clearedThrough: Double?
         var revision = 0
         var expectedInkRevision: Int?
         var lastAnnotatedRemnant: NotePage?
@@ -77,7 +79,8 @@ extension Library {
                   pending.insert(mark.bookID.uuidString + mark.pageID.uuidString).inserted else { throw ShredError.invalidArchive }
         }
         for record in ledger.records {
-            guard validBooks.contains(record.bookID), record.pageNumber > 0, record.revision > 0,
+            guard (record.clearedThrough ?? 0) >= 0, (record.clearedThrough ?? 0) <= record.fraction,
+                  validBooks.contains(record.bookID), record.pageNumber > 0, record.revision > 0,
                   record.fraction.isFinite, record.fraction > 0, record.fraction <= 1,
                   bins.insert(record.bookID.uuidString + record.original.id.uuidString).inserted else { throw ShredError.invalidArchive }
         }
@@ -146,11 +149,24 @@ extension NotebookStore {
     var shredBinEntries: [ShredBinEntry] {
         guard let ledger = library.shredder, !ledger.records.isEmpty, let locked = NotebookPIN.lockedNotebookIDs() else { return [] }
         return ledger.records.compactMap { record in
-            guard !locked.contains(record.bookID), let book = notebook(record.bookID),
+            guard record.fraction > (record.clearedThrough ?? 0), !locked.contains(record.bookID), let book = notebook(record.bookID),
                   book.deletedAt == nil || book.deletedAt == record.trashedAt else { return nil }
             return ShredBinEntry(bookID: record.bookID, pageID: record.original.id, title: book.title,
-                                 pageNumber: record.pageNumber, consumedFraction: record.fraction, revision: record.revision)
+                                 pageNumber: record.pageNumber, consumedFraction: record.fraction, clearedThrough: record.clearedThrough ?? 0,
+                                 revision: record.revision)
         }
+    }
+
+    func emptyShredderBin() throws {
+        try requireWritableLibrary()
+        let visible = Dictionary(grouping: shredBinEntries, by: \.bookID).mapValues { Set($0.map(\.pageID)) }
+        guard !visible.isEmpty, var ledger = library.shredder else { return }
+        for index in ledger.records.indices where visible[ledger.records[index].bookID]?.contains(ledger.records[index].original.id) == true {
+            ledger.records[index].clearedThrough = ledger.records[index].fraction
+        }
+        var candidate = library
+        candidate.shredder = ledger
+        try commitShredderLibrary(candidate)
     }
 
     func shredOriginal(bookID: UUID, pageID: UUID) -> NotePage? {

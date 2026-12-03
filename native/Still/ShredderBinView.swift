@@ -7,11 +7,13 @@ import UIKit
     struct Record {
         let seed: UInt64
         let progress: CGFloat
+        let clearedThrough: CGFloat
         let thumbnail: UIImage?
 
-        init(seed: UInt64, progress: CGFloat, thumbnail: UIImage? = nil) {
+        init(seed: UInt64, progress: CGFloat, clearedThrough: CGFloat = 0, thumbnail: UIImage? = nil) {
             self.seed = seed
             self.progress = progress
+            self.clearedThrough = clearedThrough
             self.thumbnail = thumbnail
         }
     }
@@ -91,7 +93,7 @@ import UIKit
         var sources = 0
         while front > records.startIndex, depth < 8, sources < 72 {
             front -= 1
-            let amount = Self.fraction(records[front].progress)
+            let amount = Self.fraction(records[front].progress) - Self.fraction(records[front].clearedThrough)
             if amount > 0 { depth += amount; sources += 1 }
         }
         for record in records[..<front] {
@@ -99,7 +101,7 @@ import UIKit
         }
         for record in records[front...] where record.progress > 0 {
             guard let image = record.thumbnail ?? imageFor(record.seed) else { continue }
-            beginPage(image, seed: record.seed)
+            beginPage(image, seed: record.seed, startingAt: record.clearedThrough)
             append(through: record.progress, animate: false, time: 0)
         }
         active = nil; progress = 0
@@ -328,7 +330,11 @@ private struct PaperStrip {
         }
         // Real strips bend past an isolated corner, leaving denser support
         // along the bottom instead of bridging two distant high points.
-        let y = max(14 + abs(b) * half, min(floor, limits.sorted()[3]))
+        let surface = min(floor, limits.sorted()[3])
+        // A front view projects the gaps between strips at different depths onto the same pane.
+        // Some strips catch on the surface while others fall into gaps closer to the glass.
+        let penetration = cut.depth * cut.depth
+        let y = max(14 + abs(b) * half, surface + (floor - surface) * penetration)
         for (i, dy) in contacts {
             let top = y + dy - cut.width * (0.24 + cut.depth * 0.11)
             field[i] = min(field[i],top)
