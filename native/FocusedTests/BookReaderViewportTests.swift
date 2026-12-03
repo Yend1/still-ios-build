@@ -24,8 +24,10 @@ final class BookReaderViewportTests: XCTestCase {
             var position = ReadingPosition()
             let options = ReadingOptions(theme: .night, font: .serif, fontSize: 21, lineHeight: 1.5,
                                          margin: 26, tool: .off, pageFit: fit)
+            let syncRefresh = UUID()
             func input(_ command: ReadingCommand? = nil) -> FlowBookPages {
                 FlowBookPages(shelf: shelf, book: book, options: options, command: command,
+                              syncRefresh: syncRefresh,
                               positionChanged: { result, _ in
                                   position = result
                                   ready?.fulfill()
