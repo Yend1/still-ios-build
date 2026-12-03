@@ -110,17 +110,20 @@ private struct NotebookLaunchRoot: View {
     @Environment(\.automaticCaptureAllowed) private var allowed
     @State private var surface: Surface = .waiting
     @State private var posture: NotebookFoldIntent.Status?
-    @State private var postureDeadlinePassed = false
+    @AppStorage("still.launch.lastHingeClosed") private var lastHingeClosed = false
     @State private var pendingBookFiles: [URL] = []
 
     var body: some View {
         Group {
             switch surface {
-            case .waiting:
-                Palette.desk.ignoresSafeArea()
-                    .overlay { ProgressView("Opening Still…").foregroundStyle(Palette.muted) }
-            case .library:
-                LibraryView(store: store, pendingBookFiles: $pendingBookFiles, initialPosture: posture)
+            case .waiting, .library:
+                if surface == .waiting && (posture == .closed || (posture == nil && lastHingeClosed)) {
+                    Palette.desk.ignoresSafeArea()
+                } else {
+                    LibraryView(store: store, pendingBookFiles: $pendingBookFiles, initialPosture: posture)
+                        .allowsHitTesting(surface == .library && allowed)
+                        .environment(\.automaticCaptureAllowed, surface == .library && allowed)
+                }
             case .cover:
                 ClosedStickyStack(store: store, closeToLibrary: { surface = .library })
                     .modifier(NotebookRainScope(open: true))
@@ -129,17 +132,16 @@ private struct NotebookLaunchRoot: View {
             }
         }
         .modifier(NotebookHingeObserver { status, _ in
+            if status != .unavailable { lastHingeClosed = status == .closed }
             if posture != status && (status != .unavailable || posture == nil) { posture = status }
             resolveSurface()
         })
-        .task {
-            // A phone with no hinge may never send a change. Run this grace period
-            // concurrently with disk loading. A real posture takes effect immediately.
-            if #available(iOS 27.1, *) {
-                do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
-            }
-            postureDeadlinePassed = true
-            resolveSurface()
+        .onAppear { resolveSurface() }
+        .task(id: surface == .waiting && posture == nil && lastHingeClosed && !store.isLoading && allowed) {
+            // Only a previously folded device with no current reading needs a fallback.
+            guard surface == .waiting, posture == nil, lastHingeClosed, !store.isLoading, allowed else { return }
+            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            resolveSurface(allowMissingHinge: true)
         }
         .onChange(of: store.isLoading) { _, _ in resolveSurface() }
         .onChange(of: allowed) { _, _ in resolveSurface() }
@@ -150,14 +152,14 @@ private struct NotebookLaunchRoot: View {
         }
     }
 
-    private func resolveSurface() {
+    private func resolveSurface(allowMissingHinge: Bool = false) {
         guard allowed, !store.isLoading else { return }
         if !pendingBookFiles.isEmpty {
             if surface == .cover { store.flushNavigationEdits() }
             if surface != .library { surface = .library }
             return
         }
-        guard surface == .waiting else { return }
+        guard surface == .waiting, posture != nil || !lastHingeClosed || allowMissingHinge else { return }
         if posture == .closed, store.error == nil {
             do {
                 _ = try store.resumeClosedCapture()
@@ -166,7 +168,7 @@ private struct NotebookLaunchRoot: View {
                 store.error = error.localizedDescription
                 surface = .library
             }
-        } else if (posture != nil && posture != .unavailable) || postureDeadlinePassed {
+        } else {
             surface = .library
         }
     }

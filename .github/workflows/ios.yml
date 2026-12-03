@@ -1,18 +1,18 @@
 name: Build and test Still
-run-name: Still Build 33
+run-name: Still Build 34
 on:
   workflow_dispatch:
     inputs:
       task:
         description: Build the installer, run the simulator checks, or do both
         type: choice
-        options: [both, installer, tests, reader-tests, ink-update, ink-tests, shred-update, shred-tests, cover-update, cover-tests, navigation-tests, performance-update, performance-tests, cover-ink-update, cover-ink-tests]
+        options: [both, installer, launch-update, tests, reader-tests, ink-update, ink-tests, shred-update, shred-tests, cover-update, cover-tests, navigation-tests, performance-update, performance-tests, cover-ink-update, cover-ink-tests]
         default: both
 permissions:
   contents: read
 jobs:
   installer:
-    if: inputs.task == 'both' || inputs.task == 'installer' || inputs.task == 'ink-update' || inputs.task == 'shred-update' || inputs.task == 'cover-update' || inputs.task == 'performance-update' || inputs.task == 'cover-ink-update'
+    if: inputs.task == 'both' || inputs.task == 'installer' || inputs.task == 'launch-update' || inputs.task == 'ink-update' || inputs.task == 'shred-update' || inputs.task == 'cover-update' || inputs.task == 'performance-update' || inputs.task == 'cover-ink-update'
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
@@ -31,13 +31,13 @@ jobs:
         run: |
           bash scripts/build-ios-device.sh
           mkdir -p dist
-          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-33-unsigned.ipa
+          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-34-unsigned.ipa
           cp native/build/device.*/device-build.json dist/
-          unzip -tq dist/Still-Build-33-unsigned.ipa
-          cd dist && shasum -a 256 Still-Build-33-unsigned.ipa > SHA256SUMS.txt
+          unzip -tq dist/Still-Build-34-unsigned.ipa
+          cd dist && shasum -a 256 Still-Build-34-unsigned.ipa > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Still-Build-33
+          name: Still-Build-34
           path: dist/
           if-no-files-found: error
           retention-days: 3
@@ -46,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(inputs.task == 'reader-tests' && '["reader"]' || startsWith(inputs.task, 'cover-ink-') && '["notebook","reader"]' || (startsWith(inputs.task, 'ink-') || startsWith(inputs.task, 'shred-') || startsWith(inputs.task, 'cover-') || inputs.task == 'navigation-tests') && '["notebook"]' || '["notebook","reader"]') }}
+        suite: ${{ fromJSON(inputs.task == 'reader-tests' && '["reader"]' || startsWith(inputs.task, 'cover-ink-') && '["notebook","reader"]' || (startsWith(inputs.task, 'ink-') || startsWith(inputs.task, 'shred-') || startsWith(inputs.task, 'cover-') || inputs.task == 'launch-update' || inputs.task == 'navigation-tests') && '["notebook"]' || '["notebook","reader"]') }}
     runs-on: xcode-27
     timeout-minutes: ${{ startsWith(inputs.task, 'cover-') && 60 || 40 }}
     steps:
@@ -70,6 +70,10 @@ jobs:
           test_args=()
           if [[ "${{ matrix.suite }}" == reader ]]; then
             test_args+=(-only-testing:StillFocusedUITests/ReaderLandscapeJourneyTests)
+          elif [[ "${{ inputs.task }}" == launch-update ]]; then
+            test_args+=(-only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testOpenColdLaunchShowsLibrary
+                       -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testUnavailableHingeDoesNotBlockLibrary
+                       -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testClosedColdLaunchOpensHandwritingDirectlyAndCanReturnToLibrary)
           elif [[ "${{ inputs.task }}" == performance-tests ]]; then
             test_args+=(-only-testing:StillFocusedUITests/NotebookPageLinkJourneyTests/testEdgeCurlTurnsAnExistingPageAndAddsANewSheet)
           elif [[ "${{ inputs.task }}" == performance-update ]]; then

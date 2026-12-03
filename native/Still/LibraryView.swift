@@ -211,6 +211,7 @@ struct LibraryView: View {
                     if browsingFolders { folderNavigation }
                     HStack {
                         Text(notebookCountCaption(books.count)).font(.caption).foregroundStyle(Palette.muted)
+                            .opacity(store.isLoading ? 0 : 1)
                         Spacer()
                         Button { showsLibraryOptions = true } label: {
                             Label("Sort by", systemImage: "arrow.up.arrow.down")
@@ -244,7 +245,7 @@ struct LibraryView: View {
                                 .presentationCompactAdaptation(.popover)
                         }
                     }
-                    if books.isEmpty && childFolders.isEmpty {
+                    if !store.isLoading && books.isEmpty && childFolders.isEmpty {
                         if search.isEmpty {
                             ContentUnavailableView("No notebooks", systemImage: "book.closed")
                         } else {

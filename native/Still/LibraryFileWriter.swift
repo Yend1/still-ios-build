@@ -93,7 +93,7 @@ final class LibraryFileWriter {
         try flushBeforeOpening()
         let generation = editGeneration
         let loaded: (LocalLibraryState, recovered: Bool)? = try await withCheckedThrowingContinuation { continuation in
-            queue.async {
+            queue.async(qos: .userInitiated) {
                 continuation.resume(with: Result { try self.readFiles(for: session) })
             }
         }

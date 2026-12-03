@@ -18,21 +18,30 @@ struct LocalLibraryState: Codable {
     var library: Library
     var checkpoint: SyncCheckpoint? = nil
 
-    private struct Header: Decodable { var format: String? }
-    static func decode(_ data: Data) throws -> LocalLibraryState {
-        let decoder = JSONDecoder()
-        let header = try decoder.decode(Header.self, from: data)
-        var state: LocalLibraryState
-        if let format = header.format {
-            guard format == "still.local-library" else { throw ReadError.unsupported }
-            state = try decoder.decode(LocalLibraryState.self, from: data)
-            guard state.version == 1 else { throw ReadError.unsupported }
-            if let checkpoint = state.checkpoint {
-                guard SyncSnapshot.isDigest(checkpoint.snapshotID) else { throw NotebookStore.StoreError.invalidBackup }
+    // Inspect the envelope and decode its contents using the same JSON parse.
+    private struct DiskRecord: Decodable {
+        let state: LocalLibraryState
+
+        private enum Keys: String, CodingKey { case format, version }
+
+        init(from decoder: Decoder) throws {
+            let keys = try decoder.container(keyedBy: Keys.self)
+            if let format = try keys.decodeIfPresent(String.self, forKey: .format) {
+                guard format == "still.local-library", try keys.decode(Int.self, forKey: .version) == 1 else {
+                    throw ReadError.unsupported
+                }
+                state = try LocalLibraryState(from: decoder)
+                if let checkpoint = state.checkpoint, !SyncSnapshot.isDigest(checkpoint.snapshotID) {
+                    throw NotebookStore.StoreError.invalidBackup
+                }
+            } else {
+                state = LocalLibraryState(library: try Library(from: decoder))
             }
-        } else {
-            state = LocalLibraryState(library: try decoder.decode(Library.self, from: data))
         }
+    }
+
+    static func decode(_ data: Data) throws -> LocalLibraryState {
+        var state = try JSONDecoder().decode(DiskRecord.self, from: data).state
         guard (1...Library.currentVersion).contains(state.library.version) else { throw ReadError.unsupported }
         try state.library.prepareFolders()
         return state
