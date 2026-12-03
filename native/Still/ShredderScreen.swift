@@ -76,6 +76,7 @@ private struct ShredderBundle: View {
     @State private var held: CGPoint?
     @State private var pull: CGSize?
     @State private var returningPaper = false
+    @State private var pulledClear = false
     @GestureState private var pullingPaper = false
 
     var body: some View {
@@ -339,15 +340,21 @@ private struct ShredderBundle: View {
         pull = nil
     }
 
-    private var withdrawPaper: some Gesture {
+    private func withdrawPaper(_ layout: ShredderLayout) -> some Gesture {
         DragGesture(minimumDistance: 1, coordinateSpace: .named("shredder-worktop"))
             .updating($pullingPaper) { _, active, _ in active = true }
             .onChanged { drag in
-                guard run.inserted, !run.motorOn, !returningPaper else { return }
+                guard run.inserted, !run.motorOn, run.progress < 1, !returningPaper else { return }
+                if pull == nil { pulledClear = false }
+                if !layout.linesUpWithSlot(drag.translation) { pulledClear = true }
                 pull = drag.translation
             }
             .onEnded { drag in
-                guard run.inserted, !run.motorOn, !returningPaper else { return }
+                guard run.inserted, !run.motorOn, run.progress < 1, !returningPaper else { return }
+                if pulledClear && layout.linesUpWithSlot(drag.translation) {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) { pull = nil }
+                    return
+                }
                 pull = drag.translation
                 if reduceMotion {
                     run.pullOut()
@@ -386,15 +393,15 @@ private struct ShredderBundle: View {
                     .contentShape(Rectangle()).accessibilityElement(children: .ignore)
                     .accessibilityLabel("Paper in shredder")
                     .accessibilityValue("\(100 - run.percent)% remaining")
-                    .accessibilityHint("When the motor is off, drag the paper free and release it to return it to the stack.")
+                    .accessibilityHint("When the motor is off, drag the paper free. Release over the slot to put it back, or elsewhere to return it to the stack.")
                     .accessibilityIdentifier("shredder-paper").accessibilityAddTraits(.isButton)
                     .accessibilityAction { if !returningPaper { run.pullOut() } }
-                    .gesture(withdrawPaper, including: run.motorOn || returningPaper ? .none : .all)
+                    .gesture(withdrawPaper(layout), including: run.motorOn || returningPaper ? .none : .all)
             }
         }
         .frame(width: size.width, height: size.height, alignment: .bottom)
         .scaleEffect(returningPaper ? parkedSize.width / max(1, size.width) : 1)
         .position(center)
-        .zIndex(pull == nil ? 0 : 1)
+        .zIndex(returningPaper || (pull != nil && !(pulledClear && layout.linesUpWithSlot(offset))) ? 1 : 0)
     }
 }

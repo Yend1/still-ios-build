@@ -92,6 +92,8 @@ struct LibraryView: View {
     @State private var coveredBooks: [Notebook]?
     @State private var coveredHits: NotebookSearch.Results?
     @State private var coveredLocks: Set<UUID>?
+    @State private var verifiedLocks: Set<UUID>?
+    @State private var lockRefresh = 0
 
     private func sortedBooks(_ books: [Notebook]) -> [Notebook] {
         books.sorted { first, second in
@@ -140,7 +142,7 @@ struct LibraryView: View {
         [.all, .favorites, .quickNotes, .folders(nil)] + Array(Set(store.library.notebooks.flatMap(\.tags))).sorted().map { .tag($0) } + [.trash]
     }
     var body: some View {
-        let locked = scenePhase == .active ? NotebookPIN.lockedNotebookIDs() : nil
+        let locked = verifiedLocks
         let candidates = coveredBooks == nil ? store.library.notebooks.filter {
             section.includes($0, in: store.library, searching: !search.isEmpty)
         } : []
@@ -265,10 +267,10 @@ struct LibraryView: View {
                         ForEach(books) { book in
                             Button { if book.deletedAt == nil { openedPageID = nil; openedForReading = false; opened = book.id } } label: {
                                 if layout == .list {
-                                    HStack(spacing: 16) { LibraryCoverView(book: book, assets: store.assets, locked: locked?.contains(book.id) != false, renderer: thumbnailRenderer).frame(width: 56, height: 76); VStack(alignment: .leading) { Text(book.title).font(.system(size: 19, design: .serif)); Text(pageCaption(book)).font(.caption).foregroundStyle(Palette.muted) }; Spacer(); if book.favorite { Image(systemName: "star.fill").font(.caption).foregroundStyle(Palette.accent) } }
+                                    HStack(spacing: 16) { LibraryCoverView(book: book, assets: store.assets, locked: locked?.contains(book.id), renderer: thumbnailRenderer).frame(width: 56, height: 76); VStack(alignment: .leading) { Text(book.title).font(.system(size: 19, design: .serif)); Text(pageCaption(book)).font(.caption).foregroundStyle(Palette.muted) }; Spacer(); if book.favorite { Image(systemName: "star.fill").font(.caption).foregroundStyle(Palette.accent) } }
                                 } else {
                                     VStack(alignment: .leading, spacing: 13) {
-                                        LibraryCoverView(book: book, assets: store.assets, locked: locked?.contains(book.id) != false, renderer: thumbnailRenderer).aspectRatio(0.72, contentMode: .fit)
+                                        LibraryCoverView(book: book, assets: store.assets, locked: locked?.contains(book.id), renderer: thumbnailRenderer).aspectRatio(0.72, contentMode: .fit)
                                         Text(book.title).font(.system(size: 17, design: .serif)).lineLimit(1)
                                         HStack { Text(pageCaption(book)); Spacer(); if book.favorite { Image(systemName: "star.fill") } }.font(.system(size: 10)).foregroundStyle(Palette.muted)
                                     }
@@ -350,6 +352,9 @@ struct LibraryView: View {
                     coveredBooks = nil
                     coveredHits = nil
                     coveredLocks = nil
+                    // A PIN may have changed while the notebook was open.
+                    verifiedLocks = NotebookPIN.lockedNotebookIDs()
+                    if verifiedLocks == nil { lockRefresh += 1 }
                 }
             }
             .sheet(isPresented: $showCreate) { CreateNotebookView(store: store) { id in
@@ -440,8 +445,20 @@ struct LibraryView: View {
             } catch is CancellationError { }
             catch { }
         }
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active { Task { await thumbnailRenderer.clear() } }
+        .task(id: scenePhase == .active ? lockRefresh : nil) {
+            guard scenePhase == .active else { return }
+            if let ids = NotebookPIN.lockedNotebookIDs() {
+                verifiedLocks = ids
+            } else if verifiedLocks == nil {
+                // Protected data can become available shortly after launch.
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                    if let ids = NotebookPIN.lockedNotebookIDs() {
+                        verifiedLocks = ids
+                        break
+                    }
+                }
+            }
         }
         .fileImporter(isPresented: $choosingRecoveryFiles, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
             do {
@@ -537,23 +554,26 @@ struct LibraryView: View {
 struct LibraryCoverView: View {
     let book: Notebook
     let assets: URL
-    let locked: Bool
+    let locked: Bool?
     let renderer: LibraryCoverThumbnailRenderer
 
     var body: some View {
         let index = book.coverPageIndex
-        if locked {
-            RoundedRectangle(cornerRadius: 5).fill(Palette.paper)
-                .overlay { Image(systemName: "lock").foregroundStyle(Palette.muted) }
-                .accessibilityLabel("Locked notebook")
-        } else if book.pages.indices.contains(index) {
+        if let locked, !locked, book.pages.indices.contains(index) {
             LibraryPageThumbnail(bookID: book.id, page: book.pages[index], assets: assets, renderer: renderer)
             .background(Palette.paper)
             .clipShape(RoundedRectangle(cornerRadius: 5))
             .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(Palette.ink.opacity(0.16)) }
             .accessibilityHidden(true)
-        } else {
+        } else if locked == false {
             CoverView(book: book)
+        } else if locked == true {
+            RoundedRectangle(cornerRadius: 5).fill(Palette.paper)
+                .overlay { Image(systemName: "lock").foregroundStyle(Palette.muted) }
+                .accessibilityLabel("Locked notebook")
+        } else {
+            RoundedRectangle(cornerRadius: 5).fill(Palette.paper)
+                .accessibilityHidden(true)
         }
     }
 }

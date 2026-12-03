@@ -127,7 +127,7 @@ private struct ShredPaperPicture: Equatable {
     }
 
     func nextStack() {
-        guard !inserted, stacks.count > 1,
+        guard !inserted, checkpoint == nil, stacks.count > 1,
               let current = stacks.firstIndex(where: { $0.id == selection }) else { return }
         load(stacks[(current + 1) % stacks.count])
     }
@@ -140,32 +140,39 @@ private struct ShredPaperPicture: Equatable {
     }
 
     func toggleMotor() {
-        if motorOn { stop() }
-        else {
+        if motorOn {
+            stopMotor()
+            if let item = active?.first { enqueueCheckpoint(item, to: progress) }
+        } else {
             motorOn = true
             if inserted { startFeeding() }
         }
     }
 
     func pullOut() {
-        guard inserted, !motorOn, let index = stacks.firstIndex(where: { $0.id == selection }),
-              persist() else { return }
+        guard inserted, !motorOn, progress < 1,
+              let index = stacks.firstIndex(where: { $0.id == selection }) else { return }
         // The same page goes back on top. Its loaded preview already covers the visible remnant.
         let stack = stacks[index]
         var pages = stack.pages
-        pages[0].progress = saved
+        pages[0].progress = progress
         stacks[index] = MarkedPaperStack(id: stack.id, pages: pages)
         inserted = false
     }
 
-    func stop() {
+    private func stopMotor() {
         timer?.cancel()
         timer = nil
-        checkpoint?.cancel()
-        checkpoint = nil
         motorOn = false
         feedback.stop()
-        if inserted, let item = active?.first {
+    }
+
+    // Leaving the shredder flushes the exact visible cut, even if the paper is back on the stack.
+    func stop() {
+        stopMotor()
+        checkpoint?.cancel()
+        checkpoint = nil
+        if let item = active?.first, progress > saved {
             guard persist() else { return }
             if progress == 1 { finishSheet(item) }
         }
@@ -216,10 +223,15 @@ private struct ShredPaperPicture: Equatable {
             progress = value
             bin.feed(CGFloat(value))
         }
-        guard checkpoint == nil, value == 1 || value - saved >= 0.16, let store else { return }
+        guard value == 1 || value - saved >= 0.16, let store else { return }
         // Give a slow disk time to finish the last partial checkpoint. The
         // animation and final cut can continue without queuing redundant snapshots.
         if value < 1 && wroteDuringFeed && store.saveStatus == "Saving…" { return }
+        enqueueCheckpoint(item, to: value)
+    }
+
+    private func enqueueCheckpoint(_ item: ShredQueueItem, to value: Double) {
+        guard checkpoint == nil, value > saved, let store else { return }
         do {
             guard let cut = try store.nextShredderCut(bookID: item.bookID, pageID: item.pageID, to: value) else { return }
             checkpoint = Task { [weak self, worker] in
@@ -232,6 +244,7 @@ private struct ShredPaperPicture: Equatable {
                     if self.saved == 0 { self.binCount += 1 }
                     self.saved = value
                     if value == 1 { self.finishSheet(item) }
+                    else if !self.motorOn { self.enqueueCheckpoint(item, to: self.progress) }
                 } catch {
                     guard !Task.isCancelled, let self else { return }
                     self.fail(error, in: store)

@@ -32,6 +32,10 @@ struct ShredderLayout {
         return CGSize(width: width, height: width / aspect)
     }
 
+    func linesUpWithSlot(_ displacement: CGSize) -> Bool {
+        abs(displacement.width) < slotWidth * 0.35 && abs(displacement.height) < 15
+    }
+
     func reachesSlot(_ point: CGPoint) -> Bool {
         abs(point.x - slot.x) < slotWidth * 0.60 && point.y > slot.y - 25 && point.y < slot.y + max(32, machine.height * 0.21)
     }

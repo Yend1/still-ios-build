@@ -118,6 +118,7 @@ private struct NotebookLaunchRoot: View {
             switch surface {
             case .waiting:
                 Palette.desk.ignoresSafeArea()
+                    .overlay { ProgressView("Opening Still…").foregroundStyle(Palette.muted) }
             case .library:
                 LibraryView(store: store, pendingBookFiles: $pendingBookFiles, initialPosture: posture)
             case .cover:

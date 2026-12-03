@@ -24,17 +24,32 @@ import XCTest
     func testOpenColdLaunchShowsLibrary() { assertLibrary(posture: "flat") }
     func testUnavailableHingeDoesNotBlockLibrary() { assertLibrary(posture: "unavailable") }
 
+    func testOnlyNotebookWithPINPromptsAfterReturningToStill() {
+        let app = launch(posture: "flat", protectProject: true)
+        waitForHittable(app.buttons["Open Index"], in: app)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        tapButton("Open Index", in: app)
+        waitForHittable(app.buttons["Show tools"], in: app)
+        XCTAssertFalse(app.secureTextFields.firstMatch.exists)
+        tapButton("Show tools", in: app)
+        tapButton("Back to notebooks", in: app)
+        tapButton("Open Project notes", in: app)
+        XCTAssertTrue(app.secureTextFields.firstMatch.waitForExistence(timeout: 8))
+    }
+
     private func assertLibrary(posture: String) {
         let app = launch(posture: posture)
         waitForHittable(app.buttons["New notebook"], in: app)
         XCTAssertFalse(app.descendants(matching: .any)["launch-closed-cover"].firstMatch.exists)
     }
 
-    private func launch(posture: String) -> XCUIApplication {
+    private func launch(posture: String, protectProject: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchArguments = ["--focused-notebook-tests", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        if protectProject { app.launchArguments.append("--focused-locked-notebook") }
         app.launchEnvironment["STILL_FOCUSED_RUN"] = UUID().uuidString
         app.launchEnvironment["STILL_FOCUSED_LAUNCH_POSTURE"] = posture
         app.launch()

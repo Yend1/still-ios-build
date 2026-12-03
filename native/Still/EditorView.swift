@@ -122,11 +122,17 @@ enum NotebookToolbarTool: Equatable {
     }
 
     var body: some View {
+        let locked = NotebookPIN.isLocked(bookID)
         Group {
-            if NotebookPIN.isLocked(bookID) && !unlockedNotebook {
+            if locked && !unlockedNotebook {
                 NotebookPINPrompt(title: book?.title ?? "Notebook", notebookID: bookID, cancel: returnFromLink) { unlockedNotebook = true }
             } else {
                 editor
+            }
+        }
+        .overlay {
+            if locked, scenePhase != .active, unlockedNotebook {
+                Palette.paper.ignoresSafeArea().overlay { Image(systemName: "lock").foregroundStyle(Palette.muted) }
             }
         }
         .onChange(of: scenePhase) { _, phase in

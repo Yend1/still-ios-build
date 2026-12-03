@@ -30,7 +30,9 @@ import XCTest
         XCTAssertEqual(run.percent, 0)
         run.toggleMotor()
         run.advance(seconds: 1.9)
-        run.stop()
+        run.toggleMotor()
+        XCTAssertFalse(run.motorOn)
+        XCTAssertTrue(store.shredBinEntries.isEmpty, "Stopping the motor must not prepare the cut on the UI thread")
         let stopped = run.progress
         XCTAssertGreaterThan(stopped, 0.25)
         run.advance(seconds: 1)
@@ -134,6 +136,9 @@ import XCTest
             XCTAssertTrue(bounds.contains(layout.slot))
             XCTAssertTrue(bounds.contains(layout.stack))
             XCTAssertTrue(bounds.insetBy(dx: -1, dy: -1).contains(layout.machine))
+            XCTAssertTrue(layout.linesUpWithSlot(.zero))
+            XCTAssertFalse(layout.linesUpWithSlot(CGSize(width: layout.slotWidth * 0.60, height: 0)))
+            XCTAssertFalse(layout.linesUpWithSlot(CGSize(width: 0, height: -24)))
             XCTAssertTrue(layout.reachesSlot(layout.slot))
             XCTAssertFalse(layout.reachesSlot(layout.stack))
         }

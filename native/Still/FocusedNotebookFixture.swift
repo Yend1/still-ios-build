@@ -44,6 +44,10 @@ enum FocusedNotebookFixture {
             let target = Notebook(title: "Project notes", lastPage: 1,
                                   pages: [projectPage, .devicePaper(.ruled), .devicePaper(.ruled)])
             store.library = Library(notebooks: [source, target], folders: [], folderNodes: [])
+            if ProcessInfo.processInfo.arguments.contains("--focused-locked-notebook") {
+                do { try NotebookPIN.set("3141", confirmation: "3141", current: "", for: target.id) }
+                catch { store.error = error.localizedDescription }
+            }
             if backgroundTest {
                 let size = CGSize(width: 60, height: 80)
                 let image = UIGraphicsImageRenderer(size: size).image { context in

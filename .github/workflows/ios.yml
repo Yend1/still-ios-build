@@ -1,5 +1,5 @@
 name: Build and test Still
-run-name: Still Build 30
+run-name: Still Build 31
 on:
   workflow_dispatch:
     inputs:
@@ -31,13 +31,13 @@ jobs:
         run: |
           bash scripts/build-ios-device.sh
           mkdir -p dist
-          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-30-unsigned.ipa
+          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-31-unsigned.ipa
           cp native/build/device.*/device-build.json dist/
-          unzip -tq dist/Still-Build-30-unsigned.ipa
-          cd dist && shasum -a 256 Still-Build-30-unsigned.ipa > SHA256SUMS.txt
+          unzip -tq dist/Still-Build-31-unsigned.ipa
+          cd dist && shasum -a 256 Still-Build-31-unsigned.ipa > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Still-Build-30
+          name: Still-Build-31
           path: dist/
           if-no-files-found: error
           retention-days: 3
@@ -83,7 +83,8 @@ jobs:
                        -only-testing:StillFocusedTests/NotebookNavigationPerformanceTests)
           elif [[ "${{ inputs.task }}" == shred-* ]]; then
             test_args+=(-only-testing:StillFocusedTests/ShredderRunTests -only-testing:StillFocusedTests/ShredderStoreTests
-                       -only-testing:StillFocusedTests/ShredderBinTests -only-testing:StillFocusedUITests/ShredderJourneyTests)
+                       -only-testing:StillFocusedTests/ShredderBinTests -only-testing:StillFocusedUITests/ShredderJourneyTests
+                       -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests)
           elif [[ "${{ inputs.task }}" == cover-ink-* ]]; then
             test_args+=(-only-testing:StillFocusedTests/RecentClosedNotesTests
                        -only-testing:StillFocusedTests/LibraryCoverThumbnailTests
