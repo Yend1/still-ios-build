@@ -113,15 +113,26 @@ private struct NotebookLaunchRoot: View {
     @AppStorage("still.launch.lastHingeClosed") private var lastHingeClosed = false
     @State private var pendingBookFiles: [URL] = []
 
+    @State private var hingeGraceElapsed = false
+
+    private struct RoutingInput: Equatable {
+        let ready: Bool
+        let posture: NotebookFoldIntent.Status?
+        let fallback: Bool
+    }
+    private var routingInput: RoutingInput {
+        RoutingInput(ready: allowed && !store.isLoading, posture: posture, fallback: hingeGraceElapsed)
+    }
+
     var body: some View {
-        Group {
+        ZStack {
             switch surface {
             case .waiting, .library:
                 if surface == .waiting && (posture == .closed || (posture == nil && lastHingeClosed)) {
                     Palette.desk.ignoresSafeArea()
                 } else {
                     LibraryView(store: store, pendingBookFiles: $pendingBookFiles, initialPosture: posture)
-                        .allowsHitTesting(surface == .library && allowed)
+                        .allowsHitTesting(!store.isLoading && allowed)
                         .environment(\.automaticCaptureAllowed, surface == .library && allowed)
                 }
             case .cover:
@@ -132,19 +143,16 @@ private struct NotebookLaunchRoot: View {
             }
         }
         .modifier(NotebookHingeObserver { status, _ in
-            if status != .unavailable { lastHingeClosed = status == .closed }
+            if status != .unavailable, lastHingeClosed != (status == .closed) { lastHingeClosed = status == .closed }
             if posture != status && (status != .unavailable || posture == nil) { posture = status }
-            resolveSurface()
         })
-        .onAppear { resolveSurface() }
-        .task(id: surface == .waiting && posture == nil && lastHingeClosed && !store.isLoading && allowed) {
-            // Only a previously folded device with no current reading needs a fallback.
-            guard surface == .waiting, posture == nil, lastHingeClosed, !store.isLoading, allowed else { return }
+        .task {
+            // This fallback runs concurrently with the file read. It never gates shelf taps.
+            guard posture == nil else { return }
             do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
-            resolveSurface(allowMissingHinge: true)
+            hingeGraceElapsed = true
         }
-        .onChange(of: store.isLoading) { _, _ in resolveSurface() }
-        .onChange(of: allowed) { _, _ in resolveSurface() }
+        .onChange(of: routingInput, initial: true) { _, _ in resolveSurface() }
         .onOpenURL { url in
             guard BookFormat.accepts(url), !pendingBookFiles.contains(url) else { return }
             pendingBookFiles.append(url)
@@ -152,14 +160,14 @@ private struct NotebookLaunchRoot: View {
         }
     }
 
-    private func resolveSurface(allowMissingHinge: Bool = false) {
+    private func resolveSurface() {
         guard allowed, !store.isLoading else { return }
         if !pendingBookFiles.isEmpty {
             if surface == .cover { store.flushNavigationEdits() }
             if surface != .library { surface = .library }
             return
         }
-        guard surface == .waiting, posture != nil || !lastHingeClosed || allowMissingHinge else { return }
+        guard surface == .waiting, posture != nil || hingeGraceElapsed else { return }
         if posture == .closed, store.error == nil {
             do {
                 _ = try store.resumeClosedCapture()
