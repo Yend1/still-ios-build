@@ -74,7 +74,9 @@ private struct ShredderBundle: View {
     @State private var drawerOpen = false
     @State private var binMessage: String?
     @State private var held: CGPoint?
-    @State private var pull: CGFloat = 0
+    @State private var pull: CGSize?
+    @State private var returningPaper = false
+    @GestureState private var pullingPaper = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -104,7 +106,14 @@ private struct ShredderBundle: View {
                 }
                 .coordinateSpace(name: "shredder-worktop")
                 .clipped()
-                .onChange(of: geo.size) { _, _ in held = nil; pull = 0 }
+                .onChange(of: geo.size) { _, _ in
+                    held = nil
+                    if returningPaper { finishReturn() }
+                    pull = nil
+                }
+                .onChange(of: pullingPaper) { _, active in
+                    if !active && !returningPaper { pull = nil }
+                }
             }
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -114,7 +123,7 @@ private struct ShredderBundle: View {
                 .accessibilityElement(children: .ignore).accessibilityLabel(status).accessibilityValue("\(run.percent)%")
                 .accessibilityIdentifier("shredder-status")
                 Spacer(minLength: 4)
-                Button { run.toggleMotor() } label: {
+                Button { toggleMotor() } label: {
                     Label(run.motorOn ? "Stop motor" : "Start motor", systemImage: run.motorOn ? "stop.fill" : "power")
                         .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                         .padding(.horizontal, 12).frame(minHeight: 42)
@@ -130,7 +139,13 @@ private struct ShredderBundle: View {
         .onDisappear { run.suspend() }
         .onChange(of: phase) { _, newPhase in
             if newPhase == .active { run.open(store) }
-            else { held = nil; pull = 0; drawerOpen = false; run.suspend() }
+            else {
+                held = nil
+                pull = nil
+                returningPaper = false
+                drawerOpen = false
+                run.suspend()
+            }
         }
         .sheet(isPresented: $drawerOpen) {
             VStack(alignment: .leading, spacing: 12) {
@@ -197,7 +212,7 @@ private struct ShredderBundle: View {
                     .shadow(color: Color.green.opacity(0.55), radius: 2)
                     .position(x: box.width * 0.825, y: box.height * 0.123)
             }
-            Button { run.toggleMotor() } label: {
+            Button { toggleMotor() } label: {
                 Color.clear.frame(width: max(44, box.width * 0.12), height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -312,34 +327,74 @@ private struct ShredderBundle: View {
             }
     }
 
+    private func toggleMotor() {
+        guard pull == nil, !returningPaper else { return }
+        run.toggleMotor()
+    }
+
+    private func finishReturn() {
+        guard returningPaper else { return }
+        run.pullOut()
+        returningPaper = false
+        pull = nil
+    }
+
+    private var withdrawPaper: some Gesture {
+        DragGesture(minimumDistance: 1, coordinateSpace: .named("shredder-worktop"))
+            .updating($pullingPaper) { _, active, _ in active = true }
+            .onChanged { drag in
+                guard run.inserted, !run.motorOn, !returningPaper else { return }
+                pull = drag.translation
+            }
+            .onEnded { drag in
+                guard run.inserted, !run.motorOn, !returningPaper else { return }
+                pull = drag.translation
+                if reduceMotion {
+                    run.pullOut()
+                    pull = nil
+                } else {
+                    withAnimation(.easeOut(duration: 0.22), completionCriteria: .logicallyComplete) {
+                        returningPaper = true
+                    } completion: {
+                        finishReturn()
+                    }
+                }
+            }
+    }
+
     @ViewBuilder private func looseSheet(_ layout: ShredderLayout) -> some View {
         let size = layout.paperSize(run.image, docked: true)
         let remaining = CGFloat(1 - run.progress)
         let visible = size.height * remaining
-        let center = held ?? CGPoint(x: layout.slot.x, y: layout.slot.y - size.height / 2 + 1 + pull)
+        let parkedSize = layout.paperSize(run.image, docked: false)
+        let offset = pull ?? .zero
+        let dockCenter = CGPoint(x: layout.slot.x + offset.width,
+                                 y: layout.slot.y - size.height / 2 + 1 + offset.height)
+        // Match the top of the shortened sheet to its position on the stack.
+        let stackCenter = CGPoint(x: layout.stack.x, y: layout.stack.y - parkedSize.height * (1 - remaining))
+        let center = returningPaper ? stackCenter : (held ?? dockCenter)
+        let lifted = held != nil || pull != nil
         ZStack(alignment: .bottom) {
             if let stack = run.active {
                 ShredderBundle(stack: stack, front: run.image, following: run.nextImage, size: size,
-                               remaining: remaining, lift: held == nil ? 0.10 : 0.92, inSlot: run.inserted)
-                .rotationEffect(.degrees(held == nil || reduceMotion ? 0 : -2.2))
+                               remaining: remaining, lift: returningPaper ? 0.12 : (lifted ? 0.92 : 0.10),
+                               inSlot: run.inserted)
+                .rotationEffect(.degrees(returningPaper ? -3 : (held == nil || reduceMotion ? 0 : -2.2)))
             }
             if run.inserted {
                 Rectangle().fill(Color.clear).frame(width: max(size.width, 44), height: max(visible, 32))
                     .contentShape(Rectangle()).accessibilityElement(children: .ignore)
                     .accessibilityLabel("Paper in shredder")
                     .accessibilityValue("\(100 - run.percent)% remaining")
-                    .accessibilityHint("Stop the motor, then pull up to remove the remaining paper.")
+                    .accessibilityHint("When the motor is off, drag the paper free and release it to return it to the stack.")
                     .accessibilityIdentifier("shredder-paper").accessibilityAddTraits(.isButton)
-                    .accessibilityAction { if !run.motorOn { run.pullOut() } }
-                    .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .named("shredder-worktop"))
-                        .onChanged { if !run.motorOn { pull = min(0, $0.translation.height) } }
-                        .onEnded { drag in
-                            if !run.motorOn && drag.translation.height < -16 { run.pullOut() }
-                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { pull = 0 }
-                        })
+                    .accessibilityAction { if !returningPaper { run.pullOut() } }
+                    .gesture(withdrawPaper, including: run.motorOn || returningPaper ? .none : .all)
             }
         }
         .frame(width: size.width, height: size.height, alignment: .bottom)
+        .scaleEffect(returningPaper ? parkedSize.width / max(1, size.width) : 1)
         .position(center)
+        .zIndex(pull == nil ? 0 : 1)
     }
 }

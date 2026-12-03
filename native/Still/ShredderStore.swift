@@ -6,7 +6,7 @@ struct ShredQueueItem: Identifiable, Equatable {
     let title: String
     let pageNumber: Int
     let markedAsNotebook: Bool
-    let progress: Double
+    var progress: Double
     var id: UUID { pageID }
     var notebookID: UUID { bookID }
     var seed: UInt64 { ShredderLedger.seed(pageID) }

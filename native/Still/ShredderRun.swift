@@ -148,11 +148,14 @@ private struct ShredPaperPicture: Equatable {
     }
 
     func pullOut() {
-        guard inserted, !motorOn else { return }
-        let page = active?.first.pageID
-        guard persist() else { return }
+        guard inserted, !motorOn, let index = stacks.firstIndex(where: { $0.id == selection }),
+              persist() else { return }
+        // The same page goes back on top. Its loaded preview already covers the visible remnant.
+        let stack = stacks[index]
+        var pages = stack.pages
+        pages[0].progress = saved
+        stacks[index] = MarkedPaperStack(id: stack.id, pages: pages)
         inserted = false
-        refreshQueue(prefer: page)
     }
 
     func stop() {

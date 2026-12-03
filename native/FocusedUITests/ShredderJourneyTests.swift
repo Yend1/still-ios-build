@@ -77,7 +77,7 @@ import XCTest
         XCTAssertLessThan(percent, 100)
         capture("Partially shredded page with motor stopped")
         let grip = center(paper)
-        grip.press(forDuration: 0.12, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: -48)),
+        grip.press(forDuration: 0.12, thenDragTo: grip.withOffset(CGVector(dx: -50, dy: 0)),
                    withVelocity: .slow, thenHoldForDuration: 0.1)
         XCTAssertTrue(stack.waitForExistence(timeout: 8))
         XCTAssertFalse(paper.exists)
