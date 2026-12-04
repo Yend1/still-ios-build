@@ -86,7 +86,22 @@ enum SpreadFrames {
 }
 
 
+#if DEBUG && targetEnvironment(simulator)
+private struct SimulatedNotebookPostureKey: EnvironmentKey {
+    static let defaultValue: NotebookFoldIntent.Status? = nil
+}
+extension EnvironmentValues {
+    var simulatedNotebookPosture: NotebookFoldIntent.Status? {
+        get { self[SimulatedNotebookPostureKey.self] }
+        set { self[SimulatedNotebookPostureKey.self] = newValue }
+    }
+}
+#endif
+
 struct NotebookHingeObserver: ViewModifier {
+    #if DEBUG && targetEnvironment(simulator)
+    @Environment(\.simulatedNotebookPosture) private var simulatedPosture
+    #endif
     var enabled = true
     let changed: (NotebookFoldIntent.Status, Double?) -> Void
     @ViewBuilder func body(content: Content) -> some View {
@@ -97,7 +112,9 @@ struct NotebookHingeObserver: ViewModifier {
     }
     @ViewBuilder private func observeHardware(_ content: Content) -> some View {
         #if DEBUG && targetEnvironment(simulator)
-        if FocusedNotebookFixture.runID != nil {
+        if let simulatedPosture {
+            content.onAppear { changed(simulatedPosture, nil) }
+        } else if FocusedNotebookFixture.runID != nil {
             content.onAppear {
                 if FocusedNotebookFixture.closedCover || FocusedNotebookFixture.launchPosture == "closed" { changed(.closed, 0) }
                 else if FocusedNotebookFixture.launchPosture == "unavailable" { changed(.unavailable, nil) }

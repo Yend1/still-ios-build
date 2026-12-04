@@ -88,7 +88,7 @@ enum FocusedNotebookFixture {
         _ = store.saveNow()
     }
 
-    @MainActor private static func seedStickyNotes(_ store: NotebookStore, activeID: UUID) {
+    @MainActor static func seedStickyNotes(_ store: NotebookStore, activeID: UUID) {
         typealias Mark = [(Int, Int)]
         // Draw into ordinary PencilKit layers so the editor and its thumbnails render the same ink.
         func note(_ title: String, _ color: String, _ marks: [Mark], id: UUID = UUID()) -> Notebook {

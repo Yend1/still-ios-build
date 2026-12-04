@@ -249,23 +249,22 @@ import XCTest
 
     func testOpenPadWritesOnTheSameCanvasInPortraitAndLandscape() async throws {
         let store = NotebookStore(root: root, seed: false)
-        let first = try store.resumeClosedCapture()
-        for name in ["Groceries", "Supplies", "Measurements"] {
-            let id = store.createQuickNote()
-            store.edit(id) { $0.title = name; $0.pages[0].text = name }
+        let active = UUID()
+        FocusedNotebookFixture.seedStickyNotes(store, activeID: active)
+        store.edit(active) { book in
+            book.color = "#DBA5AD"
+            book.pages[0].stickyColor = book.color
+            book.pages[0].geometry = StickyPadFormat.square.geometry
         }
-        let active = try store.takeStickyPad(.square, expected: first)
-        let page = try XCTUnwrap(store.notebook(active)?.pages.first)
-        let mark = try XCTUnwrap(HeldPencilInk.stroke([CGPoint(x: 80, y: 100), CGPoint(x: 170, y: 155)],
-                                                      ink: PKInk(.pen, color: .black), diameter: 4))
-        store.editPage(active, page.id) { $0.layers[0].setDrawing(PKDrawing(strokes: [mark])) }
+        let ink = try XCTUnwrap(store.notebook(active)?.pages.first?.layers.first?.data)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         let parent = UIViewController()
         window.rootViewController = parent
         window.isHidden = false
         defer { window.isHidden = true }
-        let host = UIHostingController(rootView: ClosedStickyStack(store: store, returnsOnUnfold: false, initialPosture: .flat))
+        let host = UIHostingController(rootView: ClosedStickyStack(store: store, returnsOnUnfold: false, initialPosture: .flat)
+            .environment(\.simulatedNotebookPosture, .flat))
         host.safeAreaRegions = []
         parent.addChild(host)
         parent.view.addSubview(host.view)
@@ -284,10 +283,26 @@ import XCTest
             let visible = try XCTUnwrap(canvas(in: host.view))
             if let original { XCTAssertTrue(original === visible) } else { original = visible }
             XCTAssertEqual(store.library.closedStickySlots?.top, active)
-            XCTAssertEqual(store.notebook(active)?.pages.first?.layers.first?.drawing.strokes.count, 1)
+            XCTAssertEqual(store.notebook(active)?.pages.first?.layers.first?.data, ink)
             let picture = UIGraphicsImageRenderer(size: size).image { _ in
                 host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
             }
+            // The peach Wide pad is unique to the open desk. A cover screenshot
+            // with only the active note and Recent must fail this check.
+            let bitmap = try XCTUnwrap(picture.cgImage)
+            let area = CGRect(x: CGFloat(bitmap.width) * 0.53, y: 0, width: CGFloat(bitmap.width) * 0.46,
+                              height: CGFloat(bitmap.height) * 0.75)
+            let crop = try XCTUnwrap(bitmap.cropping(to: area))
+            let ctx = try XCTUnwrap(CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8,
+                                               bytesPerRow: 256, space: CGColorSpaceCreateDeviceRGB(),
+                                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+            ctx.draw(crop, in: CGRect(x: 0, y: 0, width: 64, height: 64))
+            let rgba = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+            let peach = stride(from: 0, to: 64 * 64 * 4, by: 4).filter {
+                Int(rgba[$0]) - Int(rgba[$0 + 1]) > 24 && Int(rgba[$0 + 1]) - Int(rgba[$0 + 2]) > 20 &&
+                    rgba[$0] > 180 && rgba[$0 + 2] < 180
+            }
+            XCTAssertGreaterThan(peach.count, 50, "Expected Wide paper in the upper-right tray")
             let attachment = XCTAttachment(image: picture)
             attachment.name = size.width > size.height ? "Open sticky desk landscape" : "Open sticky desk portrait"
             attachment.lifetime = .keepAlways
