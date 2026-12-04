@@ -7,86 +7,139 @@ enum NotebookImportKind: String, Identifiable {
     var id: Self { self }
 }
 
-/// Give each import request its own file picker.
-private struct NotebookFilePicker: UIViewControllerRepresentable {
+/// UIKit owns the Files presentation and reports its result directly to the import sheet.
+private struct ImportPanel: UIViewControllerRepresentable {
     let kind: NotebookImportKind
-    var multiple = false
     let finished: ([URL]) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(finished: finished) }
-
-    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: kind == .backup || kind == .books)
-        picker.delegate = context.coordinator
-        picker.allowsMultipleSelection = multiple
-        picker.shouldShowFileExtensions = true
-        #if DEBUG && targetEnvironment(simulator)
-        if ProcessInfo.processInfo.arguments.contains("--focused-backup-picker") {
-            picker.directoryURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
-        }
-        #endif
-        return picker
+    func makeUIViewController(context: Context) -> Controller {
+        Controller(kind: kind, finished: finished)
     }
 
-    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+    func updateUIViewController(_ controller: Controller, context: Context) {}
 
-    final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        let finished: ([URL]) -> Void
-        init(finished: @escaping ([URL]) -> Void) { self.finished = finished }
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            finished(urls)
+    final class Controller: UIViewController, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+        let kind: NotebookImportKind
+        private var finished: (([URL]) -> Void)?
+        private var openedDocumentPicker = false
+
+        init(kind: NotebookImportKind, finished: @escaping ([URL]) -> Void) {
+            self.kind = kind
+            self.finished = finished
+            super.init(nibName: nil, bundle: nil)
         }
-        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finished([]) }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            view.backgroundColor = .systemBackground
+            guard kind != .document else { return }
+            let list = StillImportFiles(kind: kind, browse: { [weak self] multiple in
+                self?.browse(multiple: multiple)
+            }, finished: { [weak self] urls in self?.finish(urls) })
+            let host = UIHostingController(rootView: list)
+            addChild(host)
+            host.view.frame = view.bounds
+            host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.addSubview(host.view)
+            host.didMove(toParent: self)
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            if kind == .document && !openedDocumentPicker {
+                openedDocumentPicker = true
+                browse(multiple: false)
+            }
+        }
+
+        private func browse(multiple: Bool) {
+            guard presentedViewController == nil, finished != nil else { return }
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: kind != .document)
+            picker.allowsMultipleSelection = multiple
+            picker.shouldShowFileExtensions = true
+            picker.delegate = self
+            present(picker, animated: true)
+            picker.presentationController?.delegate = self
+        }
+
+        private func finish(_ urls: [URL]) {
+            let deliver = finished
+            finished = nil
+            deliver?(urls)
+        }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            // Capture the URLs in the delegate call. Files can already be dismissing itself.
+            guard let selected = finished else { return }
+            finished = nil
+            let deliver = { selected(urls) }
+            if controller.isBeingDismissed, let transition = controller.transitionCoordinator,
+               transition.animate(alongsideTransition: nil, completion: { _ in deliver() }) {
+                return
+            }
+            if controller.presentingViewController != nil {
+                controller.dismiss(animated: true, completion: deliver)
+            } else {
+                deliver()
+            }
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            if kind == .document { finish([]) }
+        }
+
+        func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+            if kind == .document { finish([]) }
+        }
     }
 }
 
 struct NotebookImportSheet: ViewModifier {
     @Binding var kind: NotebookImportKind?
     let selected: (NotebookImportKind, [URL]) -> Void
-    @State private var pending: (NotebookImportKind, [URL])?
+    @State private var delivery = Delivery()
 
-    func body(content: Content) -> some View {
-        content.sheet(item: $kind, onDismiss: {
-            guard let request = pending else { return }
-            pending = nil
-            selected(request.0, request.1)
-        }) { request in
-            if request == .backup || request == .books {
-                StillImportFiles(kind: request) { urls in finish(request, urls) }
-            } else {
-                NotebookFilePicker(kind: request) { urls in finish(request, urls) }.ignoresSafeArea()
-            }
+    // Keep the selection independent of SwiftUI render timing while the panel closes.
+    private final class Delivery {
+        var action: (() -> Void)?
+        func drain() {
+            let deliver = action
+            action = nil
+            deliver?()
         }
     }
 
-    private func finish(_ request: NotebookImportKind, _ urls: [URL]) {
-        pending = urls.isEmpty ? nil : (request, urls)
-        kind = nil
+    func body(content: Content) -> some View {
+        content.sheet(item: $kind, onDismiss: { delivery.drain() }) { request in
+            ImportPanel(kind: request) { urls in
+                if !urls.isEmpty {
+                    delivery.action = { selected(request, urls) }
+                }
+                kind = nil
+            }
+            .ignoresSafeArea()
+        }
     }
 }
 
 /// Files copied into Still's Documents folder are readable without a provider session.
 private struct StillImportFiles: View {
     let kind: NotebookImportKind
+    let browse: (Bool) -> Void
     let finished: ([URL]) -> Void
     @Environment(\.scenePhase) private var phase
     @State private var localFiles: [URL] = []
     @State private var listError: String?
-    @State private var browser: Browser?
-    @State private var selection: [URL] = []
-
-    private enum Browser: Int, Identifiable {
-        case single, multiple
-        var id: Self { self }
-    }
-
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    Button("Browse Files", systemImage: "folder") { browser = .single }
+                    Button("Browse Files", systemImage: "folder") { browse(false) }
                     if kind == .books {
-                        Button("Select multiple books", systemImage: "checklist") { browser = .multiple }
+                        Button("Select multiple books", systemImage: "checklist") { browse(true) }
                     }
                 }
                 Section {
@@ -103,16 +156,9 @@ private struct StillImportFiles: View {
             .navigationTitle(kind == .books ? "Add books" : "Restore notebook backup")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { finished([]) } } }
-            .task(id: phase) { if phase == .active { reload() } }
+            .onAppear { reload() }
+            .onChange(of: phase) { _, phase in if phase == .active { reload() } }
             .refreshable { reload() }
-            .sheet(item: $browser, onDismiss: {
-                if !selection.isEmpty { let urls = selection; selection = []; finished(urls) }
-            }) { choice in
-                NotebookFilePicker(kind: kind, multiple: choice == .multiple) { urls in
-                    selection = urls
-                    browser = nil
-                }.ignoresSafeArea()
-            }
         }
     }
 

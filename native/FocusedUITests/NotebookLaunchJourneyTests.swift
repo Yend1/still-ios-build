@@ -74,17 +74,33 @@ import XCTest
         tapButton("Import and quick actions", in: app)
         tapButton("Restore notebook backup", in: app)
         tapButton("Browse Files", in: app)
-        let file = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label BEGINSWITH[c] %@", "Picker test")
-        ).firstMatch
-        XCTAssertTrue(file.waitForExistence(timeout: 20), app.debugDescription)
-        file.tap()
-        let open = app.buttons["Open"].firstMatch
-        if open.exists && open.isHittable { open.tap() }
+        pickFileOnce("Files backup", in: app)
         let done = app.alerts["Notebook restore"].buttons["Done"]
         XCTAssertTrue(done.waitForExistence(timeout: 20), app.debugDescription)
         done.tap()
         XCTAssertTrue(app.buttons["Open Picker restored"].waitForExistence(timeout: 10))
+        tapButton("open-bookshelf", in: app)
+        XCTAssertFalse(app.buttons["First selection from Files"].exists)
+        tapButton("Add books", in: app)
+        tapButton("Browse Files", in: app)
+        pickFileOnce("Files book", in: app)
+        XCTAssertTrue(app.buttons["First selection from Files"].waitForExistence(timeout: 20), app.debugDescription)
+    }
+
+    private func pickFileOnce(_ name: String, in app: XCUIApplication) {
+        let file = app.collectionViews.descendants(matching: .any).matching(
+            NSPredicate(format: "label BEGINSWITH[c] %@", name)
+        ).firstMatch
+        if !file.waitForExistence(timeout: 3) {
+            let browse = app.buttons["Browse"].firstMatch
+            if browse.exists && browse.isHittable { browse.tap() }
+            let local = app.cells.containing(NSPredicate(format: "label CONTAINS[c] %@", "On My iPhone")).firstMatch
+            if local.exists && local.isHittable { local.tap() }
+        }
+        XCTAssertTrue(file.waitForExistence(timeout: 20), app.debugDescription)
+        file.tap()
+        let open = app.buttons["Open"].firstMatch
+        if open.exists && open.isHittable { open.tap() }
     }
 
     func testBookAndBackupCopiedFromFilesImportWithOneTap() {
