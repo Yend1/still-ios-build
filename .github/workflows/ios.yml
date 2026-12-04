@@ -6,7 +6,7 @@ on:
       task:
         description: Build the installer, run the simulator checks, or do both
         type: choice
-        options: [both, library-update, desk-tests, installer, launch-update, tests, reader-tests, ink-update, ink-tests, shred-update, shred-tests, cover-update, cover-tests, navigation-tests, performance-update, performance-tests, cover-ink-update, cover-ink-tests]
+        options: [both, library-update, library-tests, desk-tests, installer, launch-update, tests, reader-tests, ink-update, ink-tests, shred-update, shred-tests, cover-update, cover-tests, navigation-tests, performance-update, performance-tests, cover-ink-update, cover-ink-tests]
         default: both
 permissions:
   contents: read
@@ -46,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(inputs.task == 'reader-tests' && '["reader"]' || startsWith(inputs.task, 'cover-ink-') && '["notebook","reader"]' || (startsWith(inputs.task, 'ink-') || startsWith(inputs.task, 'shred-') || startsWith(inputs.task, 'cover-') || inputs.task == 'launch-update' || inputs.task == 'library-update' || inputs.task == 'desk-tests' || inputs.task == 'navigation-tests') && '["notebook"]' || '["notebook","reader"]') }}
+        suite: ${{ fromJSON(inputs.task == 'reader-tests' && '["reader"]' || startsWith(inputs.task, 'cover-ink-') && '["notebook","reader"]' || (startsWith(inputs.task, 'ink-') || startsWith(inputs.task, 'shred-') || startsWith(inputs.task, 'cover-') || inputs.task == 'launch-update' || startsWith(inputs.task, 'library-') || inputs.task == 'desk-tests' || inputs.task == 'navigation-tests') && '["notebook"]' || '["notebook","reader"]') }}
     runs-on: xcode-27
     timeout-minutes: ${{ startsWith(inputs.task, 'cover-') && 60 || 40 }}
     steps:
@@ -65,14 +65,15 @@ jobs:
         run: |
           device="$(xcrun simctl list devices available -j | python3 scripts/select-ios-simulator.py 27.1 ${{ matrix.suite }})"
           xcrun simctl bootstatus "$device" -b > "$RUNNER_TEMP/simulator-boot.log" 2>&1 &
+          simulator_boot_pid=$!
           cd native
           xcodegen generate --spec focused-project.yml --project .
           test_args=()
           if [[ "${{ matrix.suite }}" == reader ]]; then
             test_args+=(-only-testing:StillFocusedUITests/ReaderLandscapeJourneyTests)
-          elif [[ "${{ inputs.task }}" == library-update ]]; then
+          elif [[ "${{ inputs.task }}" == library-* ]]; then
             # Populate the native Files provider as well as Still's private test folder.
-            xcrun simctl bootstatus "$device" -b
+            wait "$simulator_boot_pid"
             xcrun simctl launch "$device" com.apple.DocumentsApp
             local_group="$(xcrun simctl get_app_container "$device" com.apple.DocumentsApp group.com.apple.FileProvider.LocalStorage)"
             provider="$local_group/File Provider Storage"
