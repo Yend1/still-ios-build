@@ -3,12 +3,11 @@ import UniformTypeIdentifiers
 import UIKit
 
 enum NotebookImportKind: String, Identifiable {
-    case document, backup, libraryFolder, books
+    case document, backup, books
     var id: Self { self }
 }
 
-/// Give each request its own controller. Folder selection and file selection
-/// are different UIDocumentPicker modes and cannot be switched after creation.
+/// Give each import request its own file picker.
 private struct NotebookFilePicker: UIViewControllerRepresentable {
     let kind: NotebookImportKind
     var multiple = false
@@ -17,8 +16,7 @@ private struct NotebookFilePicker: UIViewControllerRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(finished: finished) }
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let types: [UTType] = kind == .libraryFolder ? [.folder] : [.data]
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: kind == .backup || kind == .books)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: kind == .backup || kind == .books)
         picker.delegate = context.coordinator
         picker.allowsMultipleSelection = multiple
         picker.shouldShowFileExtensions = true

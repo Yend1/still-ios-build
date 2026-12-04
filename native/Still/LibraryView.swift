@@ -60,8 +60,6 @@ struct LibraryView: View {
     @State private var importKind: NotebookImportKind?
     @State private var restoringBackup = false
     @State private var restoredNotebooks: Int?
-    @State private var libraryRequest: RemarkableLibraryRequest?
-    @State private var importedLibraryCount: Int?
     @State private var folderName = ""
     @State private var addingFolder = false
     @State private var renamingFolder: UUID?
@@ -121,9 +119,9 @@ struct LibraryView: View {
     }
 
     private var captureBusy: Bool {
-        opened != nil || showCreate || showSettings || showBooks || showShredder || importKind != nil || restoringBackup || backupToConfirm != nil || restoredNotebooks != nil || libraryRequest != nil
+        opened != nil || showCreate || showSettings || showBooks || showShredder || importKind != nil || restoringBackup || backupToConfirm != nil || restoredNotebooks != nil
             || share != nil || exporting || epubRequest != nil || remarkableRequest != nil || originalLayerRecovery != nil
-            || addingFolder || renamingFolder != nil || importedLibraryCount != nil
+            || addingFolder || renamingFolder != nil
             || choosingRecoveryFiles || showingRecoveryFiles
     }
     private func openAutomaticCapture() {
@@ -330,7 +328,6 @@ struct LibraryView: View {
                     Menu {
                         Button("Import notebook or document", systemImage: "square.and.arrow.down") { importKind = .document }
                         Button("Restore notebook backup", systemImage: "externaldrive.badge.plus") { importKind = .backup }
-                        Button("Import reMarkable library", systemImage: "folder.badge.plus") { importKind = .libraryFolder }
                         if store.library.notebooks.contains(where: \.hasOriginalLayersToRecover) {
                             Button("Recover original layers", systemImage: "square.3.layers.3d") {
                                 choosingRecoveryFiles = true
@@ -390,12 +387,6 @@ struct LibraryView: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { opened = id }
                 }
             }
-            .sheet(item: $libraryRequest) { request in
-                RemarkableLibraryImportView(store: store, request: request) { count in
-                    section = .folders(nil); libraryRequest = nil
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { importedLibraryCount = count }
-                }
-            }
             .sheet(item: $epubRequest) { request in
                 EPUBImportView(store: store, url: request.url) { result in
                     epubRequest = nil
@@ -428,7 +419,6 @@ struct LibraryView: View {
             .modifier(NotebookImportSheet(kind: $importKind) { kind, urls in
                 guard let url = urls.first else { return }
                 do {
-                    if kind == .libraryFolder { libraryRequest = try RemarkableLibraryRequest.read(url); return }
                     let isBackup = ["stillbackup", "json"].contains(url.pathExtension.lowercased())
                     if kind == .backup && !isBackup {
                         store.error = "Choose a Still notebook backup (.stillbackup)."
@@ -451,9 +441,6 @@ struct LibraryView: View {
             .alert("Notebook restore", isPresented: Binding(get: { restoredNotebooks != nil }, set: { if !$0 { restoredNotebooks = nil } })) {
                 Button("Done") { restoredNotebooks = nil }
             } message: { Text("Notebooks added: \(restoredNotebooks ?? 0)") }
-            .alert("Library imported", isPresented: Binding(get: { importedLibraryCount != nil }, set: { if !$0 { importedLibraryCount = nil } })) {
-                Button("Done") { importedLibraryCount = nil }
-            } message: { Text("Added \(importedLibraryCount ?? 0) notebooks with their folder structure. Original files and library records are included in your Still backup.") }
         }
         .task(id: sizeInputs) {
             guard !sizeInputs.isEmpty else { return }
