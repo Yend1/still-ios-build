@@ -55,6 +55,11 @@ if not any(item.get('UTTypeIdentifier') == 'com.personal.still.book-backup' and
            item.get('UTTypeTagSpecification', {}).get('public.filename-extension') == ['stillbook']
            for item in types):
     sys.exit('Archive does not register Still book backups')
+if not any(item.get('UTTypeIdentifier') == 'com.personal.still.notebook-backup' and
+           'public.json' in item.get('UTTypeConformsTo', []) and
+           'stillbackup' in item.get('UTTypeTagSpecification', {}).get('public.filename-extension', [])
+           for item in types):
+    sys.exit('Missing notebook backup file type in device app')
 reader_files = ('epub-reader.html', 'fflate-LICENSE.txt', 'preview-paper.json',
                 'sample-hokusai-manga.cbz', 'sample-little-nemo.cbz')
 for filename in reader_files:
@@ -67,7 +72,7 @@ build_number = re.search(r"^\s*CURRENT_PROJECT_VERSION:\s*'([0-9]+)'\s*$", proje
 if not build_number:
     sys.exit('Missing build number in native/project.yml')
 if (info.get('CFBundleIdentifier'), info.get('CFBundleShortVersionString'), info.get('CFBundleVersion')) != (
-        'com.personal.still.notebook', '0.1.0', build_number.group(1)):
+        'com.personal.still.notebook', '0.1.' + build_number.group(1), build_number.group(1)):
     sys.exit('The device app identifier or version differs from the project')
 executable = info.get('CFBundleExecutable', '')
 if not executable or pathlib.Path(executable).name != executable:

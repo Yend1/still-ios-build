@@ -8,8 +8,8 @@ settings:
     SWIFT_VERSION: '5.0'
     TARGETED_DEVICE_FAMILY: '1,2'
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: '0.1.0'
-    CURRENT_PROJECT_VERSION: '38'
+    MARKETING_VERSION: '0.1.39'
+    CURRENT_PROJECT_VERSION: '39'
 targets:
   Still:
     type: application
@@ -34,6 +34,11 @@ targets:
               public.filename-extension: [cbz]
               public.mime-type: [application/vnd.comicbook+zip, application/x-cbz]
         UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.personal.still.notebook-backup
+            UTTypeDescription: Still Notebook Backup
+            UTTypeConformsTo: [public.json]
+            UTTypeTagSpecification:
+              public.filename-extension: [stillbackup]
           - UTTypeIdentifier: com.personal.still.book-backup
             UTTypeDescription: Still Book Backup
             UTTypeConformsTo: [public.data, public.content]

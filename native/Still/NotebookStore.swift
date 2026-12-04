@@ -520,11 +520,19 @@ final class NotebookStore: ObservableObject {
         return url
     }
 
-    func restore(_ url: URL) throws {
+    nonisolated private static func readBackup(_ url: URL) throws -> PortableBackup {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
-        let backup = try StillBackupDecoder.decode(Data(contentsOf: url))
-        _ = try installBackup(backup, titleSuffix: "")
+        return try StillBackupDecoder.decode(Data(contentsOf: url, options: .mappedIfSafe))
+    }
+
+    func restore(_ url: URL) throws {
+        _ = try installBackup(Self.readBackup(url), titleSuffix: "")
+    }
+
+    func restoreNotebookBackup(from url: URL) async throws -> Int {
+        let backup = try await Task.detached(priority: .userInitiated) { try Self.readBackup(url) }.value
+        return try installBackup(backup, titleSuffix: "").count
     }
 
     @discardableResult func installBackup(_ backup: PortableBackup, titleSuffix: String) throws -> [UUID] {

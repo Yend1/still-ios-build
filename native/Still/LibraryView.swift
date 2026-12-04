@@ -408,7 +408,7 @@ struct LibraryView: View {
                 Button("Save") { if let id = renamingFolder { do { try store.renameFolder(id, to: renamedFolder) } catch { store.error = error.localizedDescription } }; renamingFolder = nil }
                 Button("Cancel", role: .cancel) { renamingFolder = nil }
             }
-            .fileImporter(isPresented: $importing, allowedContentTypes: importingLibrary ? [.folder] : [.pdf, .data], allowsMultipleSelection: false) { result in
+            .fileImporter(isPresented: $importing, allowedContentTypes: importingLibrary ? [.folder] : [.notebookBackup, .pdf, .data], allowsMultipleSelection: false) { result in
                 do {
                     guard let url = try result.get().first else { return }
                     if importingLibrary { libraryRequest = try RemarkableLibraryRequest.read(url); return }

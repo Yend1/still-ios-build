@@ -1,4 +1,5 @@
 import XCTest
+import UniformTypeIdentifiers
 @testable import Still
 
 @MainActor final class NotebookPageLinkTests: XCTestCase {
@@ -50,6 +51,20 @@ import XCTest
         XCTAssertNil(reopened.linkedPageNumber(moved))
         XCTAssertTrue(reopened.removePageLink(bookID: source, pageID: pageID, linkID: linkID))
         XCTAssertEqual(reopened.notebook(source)?.pages.first, before)
+    }
+
+    func testExportedNotebookBackupIsSelectableAndRestores() async throws {
+        let source = NotebookStore(root: root.appendingPathComponent("source"), seed: false)
+        _ = source.create(title: "Saved handwriting")
+        let file = try source.backup()
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertEqual(UTType(filenameExtension: file.pathExtension), .notebookBackup)
+        let destination = NotebookStore(root: root.appendingPathComponent("destination"), seed: false)
+        let existing = destination.create(title: "Existing")
+        let count = try await destination.restoreNotebookBackup(from: file)
+        XCTAssertEqual(count, 1)
+        XCTAssertNotNil(destination.notebook(existing))
+        XCTAssertTrue(destination.library.notebooks.contains { $0.title == "Saved handwriting" })
     }
 
     func testBackupAndNotebookDuplicationRemapOnlyCopiedDestinations() throws {

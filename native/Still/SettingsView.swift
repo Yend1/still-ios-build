@@ -1,18 +1,26 @@
 import SwiftUI
 import LocalAuthentication
+import UniformTypeIdentifiers
+
+extension UTType {
+    static let notebookBackup = UTType(exportedAs: "com.personal.still.notebook-backup", conformingTo: .json)
+}
 
 struct SettingsView: View {
     @ObservedObject var store: NotebookStore
     @Environment(\.dismiss) private var dismiss
     @State private var share: SharedFile?
     @State private var exportingBackup = false
+    @State private var choosingBackup = false
+    @State private var restoringBackup = false
+    @State private var restoreMessage: String?
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 HStack {
                     Text("Settings").font(.system(size: 24,design: .serif))
                     Spacer()
-                    Button("Done") { dismiss() }.fontWeight(.semibold).accessibilityIdentifier("settings-done")
+                    Button("Done") { dismiss() }.fontWeight(.semibold).accessibilityIdentifier("settings-done").disabled(restoringBackup)
                 }.padding(.horizontal,24).padding(.vertical,16).background(Palette.paper)
             Form {
                 Section("Writing") {
@@ -45,8 +53,13 @@ struct SettingsView: View {
                     }
                     .disabled(exportingBackup)
                     if exportingBackup { ProgressView("Preparing backup…") }
-                    Text("Restore notebooks and their original reMarkable files from the library’s import menu. For books and reading annotations, use Back up books in Books.").font(.caption).foregroundStyle(.secondary)
+                    Button("Restore notebook backup", systemImage: "externaldrive.badge.plus") {
+                        choosingBackup = true
+                    }
+                    if restoringBackup { ProgressView("Restoring notebooks…") }
+                    Text("Restoring adds copies of the notebooks in the backup. For books and reading annotations, use Back up books in Books.").font(.caption).foregroundStyle(.secondary)
                 }
+                .disabled(restoringBackup || exportingBackup || store.isLoading)
                 SyncSettingsSection(controller: store.syncController)
                 Section("About") {
                     if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
@@ -58,6 +71,29 @@ struct SettingsView: View {
                 }
             }.accessibilityIdentifier("settings-form")
             }.toolbar(.hidden, for: .navigationBar)
+                .interactiveDismissDisabled(restoringBackup)
+                .fileImporter(isPresented: $choosingBackup, allowedContentTypes: [.notebookBackup, .json, .data, .item]) { result in
+                    switch result {
+                    case .success(let url):
+                        guard ["stillbackup", "json"].contains(url.pathExtension.lowercased()) else {
+                            restoreMessage = "Choose a .stillbackup file or a Still backup saved as .json."
+                            return
+                        }
+                        restoringBackup = true
+                        Task {
+                            defer { restoringBackup = false }
+                            do {
+                                let count = try await store.restoreNotebookBackup(from: url)
+                                restoreMessage = "Added \(count) notebook(s) to the library."
+                            } catch { restoreMessage = error.localizedDescription }
+                        }
+                    case .failure(let error):
+                        if (error as NSError).code != NSUserCancelledError { restoreMessage = error.localizedDescription }
+                    }
+                }
+                .alert("Notebook restore", isPresented: Binding(get: { restoreMessage != nil }, set: { if !$0 { restoreMessage = nil } })) {
+                    Button("Done") { restoreMessage = nil }
+                } message: { Text(restoreMessage ?? "") }
                 .sheet(item: $share) { ActivitySheet(items: [$0.url]) }
                 .modifier(SyncReviewPresentation(controller: store.syncController))
         }
