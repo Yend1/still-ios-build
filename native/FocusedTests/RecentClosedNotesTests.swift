@@ -247,6 +247,91 @@ import XCTest
         XCTAssertEqual(store.notebook(written)?.pages.first, expected)
     }
 
+    func testOpenPadWritesOnTheSameCanvasInPortraitAndLandscape() async throws {
+        let store = NotebookStore(root: root, seed: false)
+        let first = try store.resumeClosedCapture()
+        for name in ["Groceries", "Supplies", "Measurements"] {
+            let id = store.createQuickNote()
+            store.edit(id) { $0.title = name; $0.pages[0].text = name }
+        }
+        let active = try store.takeStickyPad(.square, expected: first)
+        let page = try XCTUnwrap(store.notebook(active)?.pages.first)
+        let mark = try XCTUnwrap(HeldPencilInk.stroke([CGPoint(x: 80, y: 100), CGPoint(x: 170, y: 155)],
+                                                      ink: PKInk(.pen, color: .black), diameter: 4))
+        store.editPage(active, page.id) { $0.layers[0].setDrawing(PKDrawing(strokes: [mark])) }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let parent = UIViewController()
+        window.rootViewController = parent
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let host = UIHostingController(rootView: ClosedStickyStack(store: store, returnsOnUnfold: false, initialPosture: .flat))
+        host.safeAreaRegions = []
+        parent.addChild(host)
+        parent.view.addSubview(host.view)
+        host.didMove(toParent: parent)
+        func canvas(in view: UIView) -> PKCanvasView? {
+            if let pen = view as? PKCanvasView { return pen }
+            for child in view.subviews { if let pen = canvas(in: child) { return pen } }
+            return nil
+        }
+        var original: PKCanvasView?
+        for size in [CGSize(width: 650, height: 840), CGSize(width: 840, height: 650)] {
+            host.view.frame = CGRect(origin: .zero, size: size)
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(350))
+            let visible = try XCTUnwrap(canvas(in: host.view))
+            if let original { XCTAssertTrue(original === visible) } else { original = visible }
+            XCTAssertEqual(store.library.closedStickySlots?.top, active)
+            XCTAssertEqual(store.notebook(active)?.pages.first?.layers.first?.drawing.strokes.count, 1)
+            let picture = UIGraphicsImageRenderer(size: size).image { _ in
+                host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: picture)
+            attachment.name = size.width > size.height ? "Open sticky desk landscape" : "Open sticky desk portrait"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
+    func testOpenDeskKeepsPaperAndInkAcrossRotationFilingAndReopen() throws {
+        let store = NotebookStore(root: root, seed: false)
+        let first = try store.resumeClosedCapture()
+        var id = try store.takeStickyPad(.list, expected: first)
+        XCTAssertEqual(first, id)
+        let page = try XCTUnwrap(store.notebook(id)?.pages.first)
+        let stroke = try XCTUnwrap(HeldPencilInk.stroke([CGPoint(x: 40, y: 50), CGPoint(x: 110, y: 125)],
+                                                        ink: PKInk(.pen, color: .black), diameter: 3))
+        store.editPage(id, page.id) { $0.layers[0].setDrawing(PKDrawing(strokes: [stroke])) }
+        let written = try XCTUnwrap(store.notebook(id)?.pages.first)
+        let wide = try store.takeStickyPad(.wide, expected: id)
+        XCTAssertNotEqual(wide, id)
+        XCTAssertEqual(store.recentClosedNotes.first?.id, id)
+        XCTAssertEqual(store.notebook(id)?.pages.first, written)
+        XCTAssertEqual(store.notebook(wide)?.pages.first?.geometry, StickyPadFormat.wide.geometry)
+        XCTAssertThrowsError(try store.takeStickyPad(.square, expected: id))
+        for size in [CGSize(width: 840, height: 650), CGSize(width: 650, height: 840)] {
+            let desk = OpenStickyDeskLayout(size: size, labelHeight: 21)
+            XCTAssertEqual(desk.landscape, size.width > size.height)
+            XCTAssertGreaterThan(size.width - desk.margin * 2 - desk.gap - desk.writingColumn, 140)
+            XCTAssertGreaterThan(desk.shelfHeight, 100)
+            for pad in StickyPadFormat.allCases {
+                let fitted = StickyPaper.writingSize(ratio: pad.geometry.aspectRatio,
+                                                     available: CGSize(width: desk.writingColumn, height: desk.topHeight))
+                XCTAssertEqual(fitted.width, pad.size.width, accuracy: 0.01)
+                XCTAssertEqual(fitted.height, pad.size.height, accuracy: 0.01)
+            }
+        }
+        XCTAssertTrue(store.saveNow())
+        let reopened = NotebookStore(root: root, seed: false)
+        XCTAssertEqual(try reopened.resumeClosedCapture(), wide)
+        try reopened.openRecentClosedNote(first)
+        XCTAssertEqual(reopened.notebook(first)?.pages.first, written)
+        id = try reopened.advanceClosedSticky(.top, expected: first)
+        XCTAssertEqual(reopened.notebook(id)?.pages.first?.geometry, StickyPadFormat.list.geometry)
+    }
+
     func testShelfFiltersBlanksAndRevalidatesPrivacyAtSelection() throws {
         let store = NotebookStore(root: root, seed: false)
         let top = try store.resumeClosedCapture()

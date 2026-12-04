@@ -45,7 +45,56 @@ enum ClosedCaptureError: LocalizedError {
 }
 
 enum StickyPaper {
+    // Paper bounds measured on the Duo cover, excluding tape and shadow.
+    static let coverAspectRatio: CGFloat = 720.0 / 752.0
+    // The 44-point tool button spans about 83 pixels in the reference capture.
+    static let writingWidth: CGFloat = 382
+    static let writingHeight = writingWidth / coverAspectRatio
+
+    static func writingSize(ratio: CGFloat, available: CGSize) -> CGSize {
+        let width = min(writingWidth, writingHeight * ratio, available.width, available.height * ratio)
+        return CGSize(width: width, height: width / ratio)
+    }
     static let colors = ["#FFF29A", "#FFAEBD", "#BEEB98", "#A8DFF2", "#FFCB92", "#D9BBF3"]
+}
+
+enum StickyPadFormat: String, CaseIterable, Identifiable {
+    case square, list, wide
+    var id: Self { self }
+    var label: String { rawValue.capitalized }
+    var stock: String {
+        switch self {
+        case .square: return "#F7E593"
+        case .list: return "#C2D29F"
+        case .wide: return "#F0C49C"
+        }
+    }
+    var size: CGSize {
+        switch self {
+        case .square: return CGSize(width: StickyPaper.writingWidth, height: StickyPaper.writingHeight)
+        case .list: return CGSize(width: 168, height: StickyPaper.writingHeight)
+        case .wide: return CGSize(width: StickyPaper.writingWidth, height: 163)
+        }
+    }
+    var geometry: PageGeometry {
+        PageGeometry(width: 768, height: 768 * Double(size.height / size.width))
+    }
+}
+
+struct OpenStickyDeskLayout {
+    let landscape: Bool
+    let margin, gap, topHeight, writingColumn, shelfHeight: CGFloat
+    init(size: CGSize, labelHeight: CGFloat) {
+        landscape = size.width > size.height
+        margin = min(31, max(12, size.width * 0.04))
+        gap = min(28, max(10, size.width * 0.032))
+        let inner = max(1, size.width - 2 * margin)
+        let column = landscape ? inner * 0.52 : StickyPaper.writingWidth
+        writingColumn = max(1, min(max(StickyPaper.writingWidth, column), inner - gap - min(140, inner * 0.27)))
+        let usable = max(1, size.height - 40 - gap)
+        shelfHeight = min(labelHeight + 148, max(labelHeight + 48, usable - StickyPaper.writingHeight))
+        topHeight = max(1, usable - shelfHeight)
+    }
 }
 
 enum ClosedStickySlot: String, CaseIterable {
@@ -76,15 +125,14 @@ struct ClosedStickySlots: Codable, Equatable {
     }
 }
 
-private struct ClosedStickyLandscapeFit: ViewModifier {
-    let ratio: CGFloat?
+private struct StickyWritingPaperFit: ViewModifier {
+    let ratio: CGFloat
     func body(content: Content) -> some View {
         // Keep the same editor identity across rotation, including for older portrait notes.
         GeometryReader { proxy in
             let available = proxy.size
-            let width = ratio.map { min(available.width, available.height * $0) } ?? available.width
-            let height = ratio.map { width / $0 } ?? available.height
-            content.frame(width: width, height: height)
+            let paper = StickyPaper.writingSize(ratio: ratio, available: available)
+            content.frame(width: paper.width, height: paper.height)
                 .position(x: available.width / 2, y: available.height / 2)
         }
     }
@@ -97,11 +145,14 @@ struct StickyEditorBusyKey: PreferenceKey {
 
 struct ClosedStickyStack: View {
     @ObservedObject var store: NotebookStore
+    var returnsOnUnfold = true
     var returnPosture: ((NotebookFoldIntent.Status, Double?) -> Void)? = nil
     var closeToLibrary: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.automaticCaptureAllowed) private var automaticCaptureAllowed
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var initialPosture: NotebookFoldIntent.Status? = nil
+    @State private var livePosture: NotebookFoldIntent.Status?
     @State private var returning = ClosedCaptureFlow(returnsWhenOpened: true)
     @State private var lastDegrees: Double?
     @State private var editorsBusy = false
@@ -110,30 +161,11 @@ struct ClosedStickyStack: View {
     var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
-            let inset = min(20, max(10, size.width * 0.042))
-            let compact = size.width > size.height
-            let topInset: CGFloat = 22
-            let bottomInset: CGFloat = compact ? 12 : 8
-            let contentHeight = max(1, size.height - topInset - bottomInset)
-            let shelfWidth = compact ? min(size.width * 0.34, size.height * 0.80) : size.width - inset * 2
-            let recent = store.recentClosedNotes
-            let gap = max(14, min(28, size.height * 0.035))
-            let shelfHeight = compact ? contentHeight : max(shelfLabelHeight + 38, min(shelfWidth * 0.47, size.height * 0.29))
-            let heroHeight = max(1, min(shelfWidth * 1.12, contentHeight - gap - shelfHeight))
-            // Both orientations keep the same editor instance, its selection and its Pencil session.
-            let layout = compact ? AnyLayout(HStackLayout(spacing: inset * 1.3)) : AnyLayout(VStackLayout(spacing: gap))
-            layout {
-                activeCard(coverHeight: size.height, landscape: compact)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: compact ? contentHeight : heroHeight)
-                    .zIndex(1)
-                recentShelf(recent, width: shelfWidth, height: shelfHeight, vertical: compact)
-                    .frame(width: compact ? shelfWidth : nil, height: shelfHeight, alignment: .top)
+            if !returnsOnUnfold && (livePosture ?? initialPosture) != .closed {
+                openDesk(size: size)
+            } else {
+                coverDesk(size: size)
             }
-            .padding(.horizontal, inset)
-            .padding(.top, topInset)
-            .padding(.bottom, bottomInset)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .ignoresSafeArea(.container, edges: .horizontal)
         .background(Color(hex: "#EAE5DD").ignoresSafeArea())
@@ -143,14 +175,129 @@ struct ClosedStickyStack: View {
             finishReturnIfReady(busy: busy)
         }
         .modifier(NotebookHingeObserver { status, degrees in
-            if status != .unavailable { lastDegrees = degrees }
-            returning.receive(status)
-            finishReturnIfReady(busy: editorsBusy)
+            if status != .unavailable {
+                if livePosture != status { livePosture = status }
+                lastDegrees = degrees
+            }
+            if returnsOnUnfold {
+                returning.receive(status)
+                finishReturnIfReady(busy: editorsBusy)
+            }
         })
         .onChange(of: automaticCaptureAllowed) { _, _ in finishReturnIfReady(busy: editorsBusy) }
     }
 
-    @ViewBuilder private func activeCard(coverHeight: CGFloat, landscape: Bool) -> some View {
+    private func openDesk(size: CGSize) -> some View {
+        let layout = OpenStickyDeskLayout(size: size, labelHeight: shelfLabelHeight)
+        return VStack(spacing: layout.gap) {
+            HStack(spacing: layout.gap) {
+                activeCard(coverHeight: size.height)
+                    .frame(width: layout.writingColumn)
+                    .zIndex(1)
+                paperPads(landscape: layout.landscape, height: layout.topHeight)
+                    .disabled(editorsBusy)
+            }
+            .frame(height: layout.topHeight)
+            recentShelf(store.recentClosedNotes, width: size.width - 2 * layout.margin,
+                        height: layout.shelfHeight, vertical: false, openDesk: true)
+                .frame(height: layout.shelfHeight, alignment: .top)
+        }
+        .padding(.horizontal, layout.margin)
+        .padding(.top, 22).padding(.bottom, 18)
+    }
+
+    private func paperPads(landscape: Bool, height: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            shelfHeading("Paper")
+            GeometryReader { proxy in
+                let width = proxy.size.width
+                let room = max(32, (height - shelfLabelHeight - 16) / (landscape ? 2 : 3) - 37)
+                VStack(spacing: min(20, max(5, height * 0.026))) {
+                    let top = landscape ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 12))
+                    top {
+                        padButton(.square, width: width / (landscape ? 2.2 : 1), height: room)
+                        padButton(.list, width: width / (landscape ? 2.2 : 1), height: room)
+                    }
+                    padButton(.wide, width: width, height: room)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func padButton(_ format: StickyPadFormat, width: CGFloat, height: CGFloat) -> some View {
+        let ratio = format.size.width / format.size.height
+        let ideal: CGFloat = format == .wide ? 166 : (format == .list ? 54 : 98)
+        let w = max(1, min(ideal, width - 6, height * ratio))
+        let stock = Color(hex: format.stock)
+        return Button {
+            guard let current = store.library.closedStickySlots?.top, !editorsBusy else { return }
+            do { _ = try store.takeStickyPad(format, expected: current) }
+            catch { store.error = error.localizedDescription }
+        } label: {
+            VStack(spacing: 8) {
+                ZStack {
+                    ForEach(0..<4) { layer in
+                        Rectangle().fill(stock).brightness(layer.isMultiple(of: 2) ? -0.12 : -0.04)
+                            .offset(y: CGFloat(4 - layer))
+                    }
+                    Rectangle().fill(stock)
+                        .overlay(Image("StickyPaperGrain").resizable(resizingMode: .tile).opacity(0.24).blendMode(.multiply))
+                        .clipped()
+                }
+                .frame(width: w, height: w / ratio)
+                .shadow(color: .brown.opacity(0.20), radius: 2, x: 1, y: 3)
+                Text(format.label).font(.subheadline)
+            }
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Take a " + format.rawValue + " note")
+        .accessibilityIdentifier("sticky-pad-" + format.rawValue)
+    }
+
+    private func shelfHeading(_ title: String) -> some View {
+        HStack(spacing: 8) {
+            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Color(hex: "#534F48"))
+                .accessibilityAddTraits(.isHeader)
+            Rectangle().fill(Color.black.opacity(0.17)).frame(height: 0.5)
+        }
+        .frame(minHeight: shelfLabelHeight)
+    }
+
+    private func coverDesk(size: CGSize) -> some View {
+        let inset = min(20, max(10, size.width * 0.042))
+        let compact = size.width > size.height
+        let topInset: CGFloat = 22
+        let bottomInset: CGFloat = compact ? 12 : 8
+        let contentHeight = max(1, size.height - topInset - bottomInset)
+        let innerWidth = max(1, size.width - 2 * inset)
+        let horizontalGap = inset * 1.3
+        let spareWidth = innerWidth - horizontalGap - StickyPaper.writingWidth
+        let shelfWidth = compact ? min(size.width * 0.34, size.height * 0.80, max(44, spareWidth)) : innerWidth
+        let recent = store.recentClosedNotes
+        let gap = max(14, min(28, size.height * 0.035))
+        let shelfHeight = compact ? contentHeight : max(shelfLabelHeight + 38,
+            min(shelfWidth * 0.47, size.height * 0.29, contentHeight - gap - StickyPaper.writingHeight))
+        let heroHeight = max(1, contentHeight - gap - shelfHeight)
+        // Both orientations keep the same editor instance, its selection and its Pencil session.
+        let layout = compact ? AnyLayout(HStackLayout(spacing: horizontalGap)) : AnyLayout(VStackLayout(spacing: gap))
+        return layout {
+            activeCard(coverHeight: size.height)
+                .frame(maxWidth: .infinity)
+                .frame(height: compact ? contentHeight : heroHeight)
+                .zIndex(1)
+            recentShelf(recent, width: shelfWidth, height: shelfHeight, vertical: compact)
+                .frame(width: compact ? shelfWidth : nil, height: shelfHeight, alignment: .top)
+        }
+        .padding(.horizontal, inset)
+        .padding(.top, topInset)
+        .padding(.bottom, bottomInset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder private func activeCard(coverHeight: CGFloat) -> some View {
         if let id = store.library.closedStickySlots?.top, let book = store.notebook(id),
            book.kind == .quickNote, book.deletedAt == nil, !NotebookPIN.isLocked(id), !book.pages.isEmpty {
             let page = book.pages[min(max(0, book.lastPage), book.pages.count - 1)]
@@ -162,7 +309,7 @@ struct ClosedStickyStack: View {
             }) { motion in
                 EditorView(store: store, bookID: id, stickySlot: .top, stickyPeel: motion, closeToLibrary: closeToLibrary)
             }
-            .modifier(ClosedStickyLandscapeFit(ratio: landscape ? (page.geometry?.aspectRatio ?? (page.canAdoptViewport ? 1 : page.canvas.aspectRatio)) : nil))
+            .modifier(StickyWritingPaperFit(ratio: page.geometry?.aspectRatio ?? (page.canAdoptViewport ? StickyPaper.coverAspectRatio : page.canvas.aspectRatio)))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .id(id)
             .transition(.identity)
@@ -173,19 +320,14 @@ struct ClosedStickyStack: View {
         }
     }
 
-    private func recentShelf(_ notes: [Notebook], width: CGFloat, height: CGFloat, vertical: Bool) -> some View {
+    private func recentShelf(_ notes: [Notebook], width: CGFloat, height: CGFloat, vertical: Bool, openDesk: Bool = false) -> some View {
         let gap: CGFloat = 9
         // Allow for the heading, the padding around the tape and two inter-note gaps.
         let railItemHeight = max(1, (height - shelfLabelHeight - 10 - 10 - 24) / 3)
         let itemWidth = vertical ? min(width * 0.77, railItemHeight / 0.83) : max(1, (width - gap * 2) / 3)
         let itemHeight = vertical ? itemWidth * 0.83 : min(itemWidth * 1.18, max(1, height - shelfLabelHeight - 20))
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Text("Recent").font(.subheadline.weight(.medium)).foregroundStyle(Color(hex: "#534F48"))
-                    .accessibilityAddTraits(.isHeader)
-                Rectangle().fill(Color.black.opacity(0.17)).frame(height: 0.5)
-            }
-            .frame(minHeight: shelfLabelHeight)
+            shelfHeading("Recent")
             if notes.isEmpty {
                 Text("Pull your note down to save it here.")
                     .font(.footnote).foregroundStyle(Color(hex: "#5E5951"))
@@ -216,12 +358,22 @@ struct ClosedStickyStack: View {
                 } else {
                     ScrollView(.horizontal) {
                         LazyHStack(spacing: gap) {
-                            ForEach(notes) { note in recentButton(note, width: itemWidth, height: itemHeight) }
+                            ForEach(notes) { note in
+                                if openDesk, !note.pages.isEmpty {
+                                    let page = note.pages[min(max(0, note.lastPage), note.pages.count - 1)]
+                                    let column = min(140, width / 4)
+                                    let ratio = page.canvas.aspectRatio
+                                    let w = min(column, max(1, height - shelfLabelHeight - 28) * ratio)
+                                    recentButton(note, width: w, height: w / ratio).frame(width: column)
+                                } else {
+                                    recentButton(note, width: itemWidth, height: itemHeight)
+                                }
+                            }
                         }
                         .padding(.vertical, 5)
                     }
                     .scrollIndicators(.hidden)
-                    .frame(maxHeight: itemHeight + 10)
+                    .frame(maxHeight: openDesk ? .infinity : itemHeight + 10)
                     .disabled(editorsBusy)
                 }
             }
@@ -368,10 +520,37 @@ extension NotebookStore {
             throw ClosedCaptureError.changedCard
         }
         let next = createQuickNote(color: nextClosedStickyColor(in: slot))
+        if let geometry = old.pages[min(max(0, old.lastPage), old.pages.count - 1)].geometry,
+           StickyPadFormat.allCases.contains(where: { $0.geometry == geometry }) {
+            edit(next) { $0.pages[0].geometry = geometry }
+        }
         if hasRecentContent(old) { library.closedStickySlots?.mostRecent = current }
         library.closedStickySlots?.top = next
         scheduleSave(immediately: true)
         return next
+    }
+
+    @discardableResult func takeStickyPad(_ format: StickyPadFormat, expected: UUID) throws -> UUID {
+        try requireWritableLibrary()
+        guard library.closedStickySlots?.top == expected, let current = closedCard(expected) else {
+            throw ClosedCaptureError.changedCard
+        }
+        let id: UUID
+        if hasRecentContent(current) {
+            id = createQuickNote(color: format.stock)
+            library.closedStickySlots?.mostRecent = expected
+        } else {
+            id = expected
+        }
+        edit(id) { note in
+            note.color = format.stock
+            note.pages[0].stickyColor = format.stock
+            note.pages[0].geometry = format.geometry
+            note.pages[0].sizing = .device
+        }
+        library.closedStickySlots?.top = id
+        scheduleSave(immediately: true)
+        return id
     }
 
     func openRecentClosedNote(_ id: UUID) throws {

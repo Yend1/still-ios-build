@@ -21,6 +21,18 @@ import XCTest
         XCTAssertFalse(card.exists, "Returning to the library while closed triggered the same fold again")
     }
 
+    func testPaperPadsOpenFromLibraryAndReturnInOneTap() {
+        let app = launch(posture: "flat")
+        tapButton("library-sticky-pad", in: app)
+        for format in ["list", "wide", "square"] {
+            tapButton("sticky-pad-" + format, in: app)
+            XCTAssertTrue(app.staticTexts["Recent"].exists)
+        }
+        if !app.buttons["Back to notebooks"].isHittable { tapButton("Show tools", in: app) }
+        tapButton("Back to notebooks", in: app)
+        waitForHittable(app.buttons["New notebook"], in: app)
+    }
+
     func testOpenColdLaunchShowsLibrary() {
         let start = ProcessInfo.processInfo.systemUptime
         let app = launch(posture: "flat")

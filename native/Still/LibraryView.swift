@@ -65,7 +65,9 @@ struct LibraryView: View {
     @State private var renamedFolder = ""
     @State private var opened: UUID?
     @State private var openedPageID: UUID?
-    @State private var openedAsStack = false
+    private enum StickyEntry { case library, fold }
+    @State private var stickyEntry: StickyEntry?
+    let didChooseStickyNotes: () -> Void
     @State private var openedForReading = false
     @State private var share: SharedFile?
     @State private var exporting = false
@@ -77,7 +79,8 @@ struct LibraryView: View {
     @State private var recoveryFiles: [URL] = []
     @Environment(\.scenePhase) private var scenePhase
 
-    init(store: NotebookStore, pendingBookFiles: Binding<[URL]>, initialPosture: NotebookFoldIntent.Status? = nil) {
+    init(store: NotebookStore, pendingBookFiles: Binding<[URL]>, initialPosture: NotebookFoldIntent.Status? = nil, didChooseStickyNotes: @escaping () -> Void = {}) {
+        self.didChooseStickyNotes = didChooseStickyNotes
         self.store = store
         _pendingBookFiles = pendingBookFiles
         var flow = ClosedCaptureFlow(returnsWhenOpened: false)
@@ -121,9 +124,18 @@ struct LibraryView: View {
     }
     private func openAutomaticCapture() {
         guard automaticCaptureAllowed, !captureBusy, pendingBookFiles.isEmpty, captureFlow.pending == .capture else { return }
+        openStickyNotes(.fold)
+    }
+    private func openStickyNotes(_ entry: StickyEntry) {
+        guard !captureBusy, !store.isLoading else { return }
         do {
             let id = try store.resumeClosedCapture()
-            captureFlow.finish(); openedAsStack = true; openedPageID = nil; openedForReading = false; opened = id
+            if entry == .library { didChooseStickyNotes() }
+            captureFlow.finish()
+            stickyEntry = entry
+            openedPageID = nil
+            openedForReading = false
+            opened = id
         } catch { captureFlow.finish(); store.error = error.localizedDescription }
     }
     private var canShowPendingBooks: Bool {
@@ -328,10 +340,10 @@ struct LibraryView: View {
                             }
                         }
                         Button("New folder", systemImage: "folder.badge.plus") { addingFolder = true }
-                        Button("Quick note", systemImage: "note.text.badge.plus") { openQuickNote() }
+                        Button("Sticky notes", systemImage: "note.text") { openStickyNotes(.library) }
                     } label: { Image(systemName: "plus").frame(width: 48, height: 48).background(.white, in: Circle()) }.accessibilityLabel("Import and quick actions")
                     Spacer()
-                    Button { openQuickNote() } label: { VStack(spacing: 3) { Image(systemName: "note.text.badge.plus"); Text("Quick note").font(.caption2) }.frame(minWidth: 48, minHeight: 48) }.accessibilityLabel("Quick note").accessibilityIdentifier("new-quick-note")
+                    Button { openStickyNotes(.library) } label: { VStack(spacing: 3) { Image(systemName: "note.text"); Text("Sticky notes").font(.caption2) }.frame(minWidth: 48, minHeight: 48) }.accessibilityLabel("Open sticky pad").accessibilityIdentifier("library-sticky-pad")
                     Spacer()
                     Button { showCreate = true } label: { Label("New notebook", systemImage: "plus").font(.system(size: 14, weight: .medium)).padding(.horizontal, 23).padding(.vertical, 16).background(Palette.ink, in: Capsule()).foregroundStyle(.white) }
                 }.padding(.horizontal, 24).padding(.vertical, 12).background(Palette.desk.opacity(0.95))
@@ -393,11 +405,15 @@ struct LibraryView: View {
                     }
                 }
             }
-            .fullScreenCover(isPresented: Binding(get: { opened != nil }, set: { if !$0 { opened = nil; openedPageID = nil; openedForReading = false; openedAsStack = false } })) {
+            .fullScreenCover(isPresented: Binding(get: { opened != nil }, set: { if !$0 { closeLibraryDestination() } })) {
                 if let id = opened {
-                        if openedAsStack { ClosedStickyStack(store: store) }
-                        else { LinkedNotebookView(store: store, bookID: id, pageID: openedPageID, reading: openedForReading) }
+                    if stickyEntry != nil {
+                        ClosedStickyStack(store: store, returnsOnUnfold: false, closeToLibrary: closeLibraryDestination,
+                                         initialPosture: captureFlow.lastStatus)
+                    } else {
+                        LinkedNotebookView(store: store, bookID: id, pageID: openedPageID, reading: openedForReading)
                     }
+                }
             }
             .alert("New folder", isPresented: $addingFolder) {
                 TextField("Folder name", text: $folderName).accessibilityIdentifier("library-folder-name")
@@ -533,8 +549,13 @@ struct LibraryView: View {
     private func pageCaption(_ book: Notebook) -> String {
         book.pages.isEmpty ? "No pages" : "Page \(book.coverPageIndex + 1) of \(book.pages.count)"
     }
-    private func openQuickNote() {
-        openedPageID = nil; openedForReading = false; opened = store.createQuickNote()
+    private func closeLibraryDestination() {
+        if stickyEntry != nil { store.flushNavigationEdits() }
+        captureFlow.finish()
+        opened = nil
+        openedPageID = nil
+        openedForReading = false
+        stickyEntry = nil
     }
     private func export(_ book: Notebook) {
         guard !exporting else { return }

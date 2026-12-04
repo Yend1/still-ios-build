@@ -131,12 +131,13 @@ private struct NotebookLaunchRoot: View {
                 if surface == .waiting && (posture == .closed || (posture == nil && lastHingeClosed)) {
                     Palette.desk.ignoresSafeArea()
                 } else {
-                    LibraryView(store: store, pendingBookFiles: $pendingBookFiles, initialPosture: posture)
+                    LibraryView(store: store, pendingBookFiles: $pendingBookFiles, initialPosture: posture,
+                                didChooseStickyNotes: { if surface == .waiting { surface = .library } })
                         .allowsHitTesting(!store.isLoading && allowed)
                         .environment(\.automaticCaptureAllowed, surface == .library && allowed)
                 }
             case .cover:
-                ClosedStickyStack(store: store, closeToLibrary: { surface = .library })
+                ClosedStickyStack(store: store, returnsOnUnfold: false, closeToLibrary: { surface = .library }, initialPosture: posture)
                     .modifier(NotebookRainScope(open: true))
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("launch-closed-cover")

@@ -1,5 +1,5 @@
 name: Build and test Still
-run-name: Still Build 36
+run-name: Still Build 37
 on:
   workflow_dispatch:
     inputs:
@@ -31,13 +31,13 @@ jobs:
         run: |
           bash scripts/build-ios-device.sh
           mkdir -p dist
-          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-36-unsigned.ipa
+          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-37-unsigned.ipa
           cp native/build/device.*/device-build.json dist/
-          unzip -tq dist/Still-Build-36-unsigned.ipa
-          cd dist && shasum -a 256 Still-Build-36-unsigned.ipa > SHA256SUMS.txt
+          unzip -tq dist/Still-Build-37-unsigned.ipa
+          cd dist && shasum -a 256 Still-Build-37-unsigned.ipa > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Still-Build-36
+          name: Still-Build-37
           path: dist/
           if-no-files-found: error
           retention-days: 3
@@ -71,7 +71,8 @@ jobs:
           if [[ "${{ matrix.suite }}" == reader ]]; then
             test_args+=(-only-testing:StillFocusedUITests/ReaderLandscapeJourneyTests)
           elif [[ "${{ inputs.task }}" == launch-update ]]; then
-            test_args+=(-only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testOpenColdLaunchShowsLibrary
+            test_args+=(-only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testPaperPadsOpenFromLibraryAndReturnInOneTap
+                       -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testOpenColdLaunchShowsLibrary
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testUnavailableHingeDoesNotBlockLibrary
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testClosedColdLaunchOpensHandwritingDirectlyAndCanReturnToLibrary
                        -only-testing:StillFocusedTests/RecentClosedNotesTests
