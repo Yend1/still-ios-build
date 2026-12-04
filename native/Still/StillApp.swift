@@ -37,6 +37,7 @@ import LocalAuthentication
                 }
             }
             .modifier(NotebookRainScope(open: true))
+            .task { await FocusedNotebookFixture.offerFilesForExport() }
         } else if let root = FocusedReaderFixture.root {
             FocusedReaderFixture(root: root)
         } else {

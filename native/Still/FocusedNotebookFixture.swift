@@ -13,6 +13,21 @@ enum FocusedNotebookFixture {
         return UUID(uuidString: value)
     }()
 
+    @MainActor static func offerFilesForExport() async {
+        guard ProcessInfo.processInfo.arguments.contains("--seed-files-provider") else { return }
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let urls = ["Picker test.stillbackup", "Picker book.epub"].map { docs.appendingPathComponent($0) }
+        for _ in 0..<100 {
+            if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+               let root = scene.windows.first(where: \.isKeyWindow)?.rootViewController,
+               root.viewIfLoaded?.window != nil {
+                root.present(UIDocumentPickerViewController(forExporting: urls, asCopy: true), animated: true)
+                return
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+    }
+
     @MainActor static func store(for runID: UUID) -> NotebookStore {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("StillFocusedTests", isDirectory: true)

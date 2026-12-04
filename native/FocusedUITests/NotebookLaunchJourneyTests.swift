@@ -70,11 +70,12 @@ import XCTest
     }
 
     func testTapBackupInFilesRestoresToLibrary() {
-        let app = launch(posture: "flat", backupPicker: true)
+        let app = launch(posture: "flat", backupPicker: true, seedFiles: true)
+        tapButton("Save", in: app)
         tapButton("Import and quick actions", in: app)
         tapButton("Restore notebook backup", in: app)
         tapButton("Browse Files", in: app)
-        pickFileOnce("Files backup", in: app)
+        pickFileOnce("Picker test", in: app)
         let done = app.alerts["Notebook restore"].buttons["Done"]
         XCTAssertTrue(done.waitForExistence(timeout: 20), app.debugDescription)
         done.tap()
@@ -83,7 +84,7 @@ import XCTest
         XCTAssertFalse(app.buttons["First selection from Files"].exists)
         tapButton("Add books", in: app)
         tapButton("Browse Files", in: app)
-        pickFileOnce("Files book", in: app)
+        pickFileOnce("Picker book", in: app)
         XCTAssertTrue(app.buttons["First selection from Files"].waitForExistence(timeout: 20), app.debugDescription)
     }
 
@@ -148,14 +149,15 @@ import XCTest
         XCTAssertFalse(app.descendants(matching: .any)["launch-closed-cover"].firstMatch.exists)
     }
 
-    private func launch(posture: String, protectProject: Bool = false, backupPicker: Bool = false) -> XCUIApplication {
+    private func launch(posture: String, protectProject: Bool = false, backupPicker: Bool = false, seedFiles: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchArguments = ["--focused-notebook-tests", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         if backupPicker {
             app.launchArguments.append("--focused-backup-picker")
-            if let url = Bundle(for: Self.self).url(forResource: "Landscape", withExtension: "epub"),
+            if seedFiles { app.launchArguments.append("--seed-files-provider") }
+            if let url = Bundle(for: Self.self).url(forResource: seedFiles ? "Provider" : "Landscape", withExtension: "epub"),
                let data = try? Data(contentsOf: url) {
                 app.launchEnvironment["STILL_PICKER_TEST_EPUB"] = data.base64EncodedString()
             }

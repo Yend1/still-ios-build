@@ -65,20 +65,13 @@ jobs:
         run: |
           device="$(xcrun simctl list devices available -j | python3 scripts/select-ios-simulator.py 27.1 ${{ matrix.suite }})"
           xcrun simctl bootstatus "$device" -b > "$RUNNER_TEMP/simulator-boot.log" 2>&1 &
-          simulator_boot_pid=$!
           cd native
           xcodegen generate --spec focused-project.yml --project .
           test_args=()
           if [[ "${{ matrix.suite }}" == reader ]]; then
             test_args+=(-only-testing:StillFocusedUITests/ReaderLandscapeJourneyTests)
           elif [[ "${{ inputs.task }}" == library-* ]]; then
-            # Populate the native Files provider as well as Still's private test folder.
-            wait "$simulator_boot_pid"
-            xcrun simctl launch "$device" com.apple.DocumentsApp
-            local_group="$(xcrun simctl get_app_container "$device" com.apple.DocumentsApp group.com.apple.FileProvider.LocalStorage)"
-            provider="$local_group/File Provider Storage"
-            mkdir -p "$provider"
-            python3 - "$provider/Files book.epub" <<'PY'
+            python3 - FocusedUITests/Fixtures/Provider.epub <<'PY'
           import sys, zipfile
           with zipfile.ZipFile("FocusedUITests/Fixtures/Landscape.epub") as src, zipfile.ZipFile(sys.argv[1], "w") as dst:
               for item in src.infolist():
@@ -87,16 +80,6 @@ jobs:
                       data = data.replace(b"Landscape Test", b"First selection from Files")
                   dst.writestr(item, data)
           PY
-            (
-              while :; do
-                app_data="$(xcrun simctl get_app_container "$device" com.personal.still.notebook data 2>/dev/null || true)"
-                if [[ -n "$app_data" && -s "$app_data/Documents/Picker test.stillbackup" ]]; then
-                  cp "$app_data/Documents/Picker test.stillbackup" "$provider/Files backup.stillbackup"
-                  break
-                fi
-                sleep 2
-              done
-            ) > "$RUNNER_TEMP/seed-provider.log" 2>&1 &
             test_args+=(-only-testing:StillFocusedTests/NotebookPageLinkTests/testExportedNotebookBackupIsSelectableAndRestores
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testTapBackupInFilesRestoresToLibrary
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testBookAndBackupCopiedFromFilesImportWithOneTap)
