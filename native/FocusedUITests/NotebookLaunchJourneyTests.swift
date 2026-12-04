@@ -73,6 +73,7 @@ import XCTest
         let app = launch(posture: "flat", backupPicker: true)
         tapButton("Import and quick actions", in: app)
         tapButton("Restore notebook backup", in: app)
+        tapButton("Browse Files", in: app)
         let file = app.descendants(matching: .any).matching(
             NSPredicate(format: "label BEGINSWITH[c] %@", "Picker test")
         ).firstMatch
@@ -84,6 +85,22 @@ import XCTest
         XCTAssertTrue(done.waitForExistence(timeout: 20), app.debugDescription)
         done.tap()
         XCTAssertTrue(app.buttons["Open Picker restored"].waitForExistence(timeout: 10))
+    }
+
+    func testBookAndBackupCopiedFromFilesImportWithOneTap() {
+        let app = launch(posture: "flat", backupPicker: true)
+        tapButton("Import and quick actions", in: app)
+        tapButton("Restore notebook backup", in: app)
+        tapButton("local-import-Picker test.stillbackup", in: app)
+        let done = app.alerts["Notebook restore"].buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 20), app.debugDescription)
+        done.tap()
+        XCTAssertTrue(app.buttons["Open Picker restored"].exists)
+        tapButton("open-bookshelf", in: app)
+        tapButton("Add books", in: app)
+        tapButton("local-import-Picker book.epub", in: app)
+        let title = app.buttons["Landscape Test"]
+        XCTAssertTrue(title.waitForExistence(timeout: 20), app.debugDescription)
     }
 
     func testOpenColdLaunchShowsLibrary() {
@@ -120,7 +137,13 @@ import XCTest
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchArguments = ["--focused-notebook-tests", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        if backupPicker { app.launchArguments.append("--focused-backup-picker") }
+        if backupPicker {
+            app.launchArguments.append("--focused-backup-picker")
+            if let url = Bundle(for: Self.self).url(forResource: "Landscape", withExtension: "epub"),
+               let data = try? Data(contentsOf: url) {
+                app.launchEnvironment["STILL_PICKER_TEST_EPUB"] = data.base64EncodedString()
+            }
+        }
         if protectProject { app.launchArguments.append("--focused-locked-notebook") }
         app.launchEnvironment["STILL_FOCUSED_RUN"] = UUID().uuidString
         app.launchEnvironment["STILL_FOCUSED_LAUNCH_POSTURE"] = posture

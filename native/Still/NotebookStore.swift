@@ -523,7 +523,14 @@ final class NotebookStore: ObservableObject {
     nonisolated private static func readBackup(_ url: URL) throws -> PortableBackup {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
-        return try StillBackupDecoder.decode(Data(contentsOf: url, options: .mappedIfSafe))
+        var coordinationError: NSError?
+        var decoded: Result<PortableBackup, Error>?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { readable in
+            decoded = Result { try StillBackupDecoder.decode(Data(contentsOf: readable, options: .mappedIfSafe)) }
+        }
+        if let coordinationError { throw coordinationError }
+        guard let decoded else { throw StoreError.invalidBackup }
+        return try decoded.get()
     }
 
     func restore(_ url: URL) throws {

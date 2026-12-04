@@ -8,8 +8,8 @@ settings:
     SWIFT_VERSION: '5.0'
     TARGETED_DEVICE_FAMILY: '1,2'
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: '0.1.40'
-    CURRENT_PROJECT_VERSION: '40'
+    MARKETING_VERSION: '0.1.41'
+    CURRENT_PROJECT_VERSION: '41'
 targets:
   Still:
     type: application
@@ -22,6 +22,10 @@ targets:
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
             LSItemContentTypes: [org.idpf.epub-container, com.adobe.pdf, public.plain-text, com.personal.still.cbz]
+          - CFBundleTypeName: Still Notebook Backup
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes: [com.personal.still.notebook-backup]
           - CFBundleTypeName: Still Book Backup
             CFBundleTypeRole: Viewer
             LSHandlerRank: Owner

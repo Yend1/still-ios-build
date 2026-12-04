@@ -51,6 +51,10 @@ enum FocusedNotebookFixture {
             if ProcessInfo.processInfo.arguments.contains("--focused-backup-picker") {
                 do {
                     let dir = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+                    if let encoded = ProcessInfo.processInfo.environment["STILL_PICKER_TEST_EPUB"],
+                       let epub = Data(base64Encoded: encoded) {
+                        try epub.write(to: dir.appendingPathComponent("Picker book.epub"), options: .atomic)
+                    }
                     let file = dir.appendingPathComponent("Picker test.stillbackup")
                     let backup = PortableBackup(library: Library(notebooks: [Notebook(title: "Picker restored")]), assets: [:])
                     try JSONEncoder().encode(backup).write(to: file, options: .atomic)

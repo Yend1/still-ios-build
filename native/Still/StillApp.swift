@@ -50,6 +50,7 @@ import LocalAuthentication
         WindowGroup {
             ZStack {
                 startView
+                    .allowsHitTesting(!store.library.preferences.appLock || unlocked)
                     .environment(\.automaticCaptureAllowed, phase == .active && (!store.library.preferences.appLock || unlocked))
                 if store.library.preferences.appLock && !unlocked {
                     Palette.paper.ignoresSafeArea()
@@ -111,6 +112,7 @@ private struct NotebookLaunchRoot: View {
     @State private var surface: Surface = .waiting
     @State private var posture: NotebookFoldIntent.Status?
     @AppStorage("still.launch.lastHingeClosed") private var lastHingeClosed = false
+    @State private var pendingBackups: [URL] = []
     @State private var pendingBookFiles: [URL] = []
 
     @State private var hingeGraceElapsed = false
@@ -131,9 +133,9 @@ private struct NotebookLaunchRoot: View {
                 if surface == .waiting && (posture == .closed || (posture == nil && lastHingeClosed)) {
                     Palette.desk.ignoresSafeArea()
                 } else {
-                    LibraryView(store: store, pendingBookFiles: $pendingBookFiles, initialPosture: posture,
+                    LibraryView(store: store, pendingBookFiles: $pendingBookFiles, pendingBackups: $pendingBackups, initialPosture: posture,
                                 didChooseStickyNotes: { if surface == .waiting { surface = .library } })
-                        .allowsHitTesting(!store.isLoading && allowed)
+                        .allowsHitTesting(!store.isLoading)
                         .environment(\.automaticCaptureAllowed, surface == .library && allowed)
                 }
             case .cover:
@@ -155,15 +157,19 @@ private struct NotebookLaunchRoot: View {
         }
         .onChange(of: routingInput, initial: true) { _, _ in resolveSurface() }
         .onOpenURL { url in
-            guard BookFormat.accepts(url), !pendingBookFiles.contains(url) else { return }
-            pendingBookFiles.append(url)
+            guard url.isFileURL else { return }
+            if url.pathExtension.lowercased() == "stillbackup" {
+                if !pendingBackups.contains(url) { pendingBackups.append(url) }
+            } else if BookFormat.accepts(url) {
+                if !pendingBookFiles.contains(url) { pendingBookFiles.append(url) }
+            } else { return }
             resolveSurface()
         }
     }
 
     private func resolveSurface() {
         guard allowed, !store.isLoading else { return }
-        if !pendingBookFiles.isEmpty {
+        if !pendingBookFiles.isEmpty || !pendingBackups.isEmpty {
             if surface == .cover { store.flushNavigationEdits() }
             if surface != .library { surface = .library }
             return

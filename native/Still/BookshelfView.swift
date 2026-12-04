@@ -43,7 +43,7 @@ struct BookshelfView: View {
     @Environment(\.automaticCaptureAllowed) private var automaticCaptureAllowed
     @Binding var pendingFiles: [URL]
     @StateObject private var shelf = Bookshelf()
-    @State private var importing = false
+    @State private var importKind: NotebookImportKind?
     @State private var importTask: Task<Void, Never>?
     @State private var backingUp = false
     @State private var backupShare: BackupShare?
@@ -75,7 +75,7 @@ struct BookshelfView: View {
 
     private let columns = [GridItem(.adaptive(minimum: 126, maximum: 230), spacing: 18)]
     private var canHandleExternalBooks: Bool {
-        automaticCaptureAllowed && importTask == nil && !importing
+        automaticCaptureAllowed && importTask == nil && importKind == nil
             && reading == nil && editing == nil && backupShare == nil && shelf.error == nil
     }
     private var canOpenPendingFiles: Bool { canHandleExternalBooks && !pendingFiles.isEmpty && importedFromFiles == nil }
@@ -141,7 +141,7 @@ struct BookshelfView: View {
                         Button("PageLock sync", systemImage: "arrow.triangle.2.circlepath") { showingReadingSync = true }
                     }
                     .disabled(importTask != nil)
-                    Button("Add books", systemImage: "plus") { importing = true }
+                    Button("Add books", systemImage: "plus") { importKind = .books }
                         .disabled(importTask != nil)
                 }
             }
@@ -158,8 +158,7 @@ struct BookshelfView: View {
                     .background(.regularMaterial)
                 }
             }
-            .fileImporter(isPresented: $importing, allowedContentTypes: BookFormat.fileTypes,
-                          allowsMultipleSelection: true, onCompletion: importFiles)
+            .modifier(NotebookImportSheet(kind: $importKind) { _, urls in addBooks(urls) })
             .sheet(item: $editing) { BookSettingsView(shelf: shelf, book: $0) }
             .sheet(isPresented: $showingReadingSync) { ReadingSyncSettings() }
             .sheet(item: $backupShare, onDismiss: removeTemporaryBackups) { share in
@@ -244,11 +243,6 @@ struct BookshelfView: View {
             }
         }
         .accessibilityElement(children: .ignore)
-    }
-
-    private func importFiles(_ result: Result<[URL], Error>) {
-        do { addBooks(try result.get()) }
-        catch { shelf.error = error.localizedDescription }
     }
 
     private func addBooks(_ files: [URL], openedFromFiles: Bool = false) {

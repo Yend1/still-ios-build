@@ -72,7 +72,8 @@ struct SettingsView: View {
             }.accessibilityIdentifier("settings-form")
             }.toolbar(.hidden, for: .navigationBar)
                 .interactiveDismissDisabled(restoringBackup)
-                .modifier(NotebookImportSheet(kind: $importKind) { _, url in
+                .modifier(NotebookImportSheet(kind: $importKind) { _, urls in
+                    guard let url = urls.first else { return }
                     guard ["stillbackup", "json"].contains(url.pathExtension.lowercased()) else {
                         restoreMessage = "Choose a .stillbackup file or a Still backup saved as .json."
                         return

@@ -54,6 +54,8 @@ struct LibraryView: View {
     @State private var showSettings = false
     @State private var showBooks = false
     @State private var showShredder = false
+    @Binding var pendingBackups: [URL]
+    @State private var backupToConfirm: URL?
     @Binding var pendingBookFiles: [URL]
     @State private var importKind: NotebookImportKind?
     @State private var restoringBackup = false
@@ -80,10 +82,11 @@ struct LibraryView: View {
     @State private var recoveryFiles: [URL] = []
     @Environment(\.scenePhase) private var scenePhase
 
-    init(store: NotebookStore, pendingBookFiles: Binding<[URL]>, initialPosture: NotebookFoldIntent.Status? = nil, didChooseStickyNotes: @escaping () -> Void = {}) {
+    init(store: NotebookStore, pendingBookFiles: Binding<[URL]>, pendingBackups: Binding<[URL]>, initialPosture: NotebookFoldIntent.Status? = nil, didChooseStickyNotes: @escaping () -> Void = {}) {
         self.didChooseStickyNotes = didChooseStickyNotes
         self.store = store
         _pendingBookFiles = pendingBookFiles
+        _pendingBackups = pendingBackups
         var flow = ClosedCaptureFlow(returnsWhenOpened: false)
         if let initialPosture { flow.receive(initialPosture); flow.finish() }
         _captureFlow = State(initialValue: flow)
@@ -118,13 +121,13 @@ struct LibraryView: View {
     }
 
     private var captureBusy: Bool {
-        opened != nil || showCreate || showSettings || showBooks || showShredder || importKind != nil || restoringBackup || restoredNotebooks != nil || libraryRequest != nil
+        opened != nil || showCreate || showSettings || showBooks || showShredder || importKind != nil || restoringBackup || backupToConfirm != nil || restoredNotebooks != nil || libraryRequest != nil
             || share != nil || exporting || epubRequest != nil || remarkableRequest != nil || originalLayerRecovery != nil
             || addingFolder || renamingFolder != nil || importedLibraryCount != nil
             || choosingRecoveryFiles || showingRecoveryFiles
     }
     private func openAutomaticCapture() {
-        guard automaticCaptureAllowed, !captureBusy, pendingBookFiles.isEmpty, captureFlow.pending == .capture else { return }
+        guard automaticCaptureAllowed, !captureBusy, pendingBookFiles.isEmpty, pendingBackups.isEmpty, captureFlow.pending == .capture else { return }
         openStickyNotes(.fold)
     }
     private func openStickyNotes(_ entry: StickyEntry, selecting noteID: UUID? = nil) {
@@ -147,6 +150,15 @@ struct LibraryView: View {
             openedPageID = pageID
             openedForReading = pageID != nil
             opened = book.id
+        }
+    }
+
+    private func restoreBackup(_ url: URL) {
+        restoringBackup = true
+        Task {
+            defer { restoringBackup = false }
+            do { restoredNotebooks = try await store.restoreNotebookBackup(from: url) }
+            catch { store.error = error.localizedDescription }
         }
     }
 
@@ -413,7 +425,8 @@ struct LibraryView: View {
                 Button("Save") { if let id = renamingFolder { do { try store.renameFolder(id, to: renamedFolder) } catch { store.error = error.localizedDescription } }; renamingFolder = nil }
                 Button("Cancel", role: .cancel) { renamingFolder = nil }
             }
-            .modifier(NotebookImportSheet(kind: $importKind) { kind, url in
+            .modifier(NotebookImportSheet(kind: $importKind) { kind, urls in
+                guard let url = urls.first else { return }
                 do {
                     if kind == .libraryFolder { libraryRequest = try RemarkableLibraryRequest.read(url); return }
                     let isBackup = ["stillbackup", "json"].contains(url.pathExtension.lowercased())
@@ -422,12 +435,7 @@ struct LibraryView: View {
                         return
                     }
                     if isBackup {
-                        restoringBackup = true
-                        Task {
-                            defer { restoringBackup = false }
-                            do { restoredNotebooks = try await store.restoreNotebookBackup(from: url) }
-                            catch { store.error = error.localizedDescription }
-                        }
+                        restoreBackup(url)
                         return
                     }
                     let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
@@ -502,6 +510,15 @@ struct LibraryView: View {
         .onChange(of: automaticCaptureAllowed) { _, _ in openAutomaticCapture() }
         .onChange(of: canShowPendingBooks, initial: true) { _, ready in
             if ready { showBooks = true }
+        }
+        .onChange(of: automaticCaptureAllowed && !store.isLoading && !captureBusy && !pendingBackups.isEmpty, initial: true) { _, ready in
+            if ready { backupToConfirm = pendingBackups.removeFirst() }
+        }
+        .alert("Restore notebook backup?", isPresented: Binding(get: { backupToConfirm != nil }, set: { if !$0 { backupToConfirm = nil } }), presenting: backupToConfirm) { url in
+            Button("Restore") { restoreBackup(url) }
+            Button("Cancel", role: .cancel) {}
+        } message: { url in
+            Text("Add copies of the notebooks from \(url.lastPathComponent) to your library?")
         }
         .modifier(NotebookRainScope(open: opened != nil))
     }

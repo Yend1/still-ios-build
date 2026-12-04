@@ -1,5 +1,5 @@
 name: Build and test Still
-run-name: Still Build 40
+run-name: Still Build 41
 on:
   workflow_dispatch:
     inputs:
@@ -31,13 +31,13 @@ jobs:
         run: |
           bash scripts/build-ios-device.sh
           mkdir -p dist
-          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-40-unsigned.ipa
+          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-41-unsigned.ipa
           cp native/build/device.*/device-build.json dist/
-          unzip -tq dist/Still-Build-40-unsigned.ipa
-          cd dist && shasum -a 256 Still-Build-40-unsigned.ipa > SHA256SUMS.txt
+          unzip -tq dist/Still-Build-41-unsigned.ipa
+          cd dist && shasum -a 256 Still-Build-41-unsigned.ipa > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Still-Build-40
+          name: Still-Build-41
           path: dist/
           if-no-files-found: error
           retention-days: 3
@@ -72,7 +72,8 @@ jobs:
             test_args+=(-only-testing:StillFocusedUITests/ReaderLandscapeJourneyTests)
           elif [[ "${{ inputs.task }}" == library-update ]]; then
             test_args+=(-only-testing:StillFocusedTests/NotebookPageLinkTests/testExportedNotebookBackupIsSelectableAndRestores
-                       -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testTapBackupInFilesRestoresToLibrary)
+                       -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testTapBackupInFilesRestoresToLibrary
+                       -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testBookAndBackupCopiedFromFilesImportWithOneTap)
           elif [[ "${{ inputs.task }}" == desk-tests ]]; then
             test_args+=(-only-testing:StillFocusedTests/RecentClosedNotesTests/testOpenPadWritesOnTheSameCanvasInPortraitAndLandscape
                        -only-testing:StillFocusedTests/RecentClosedNotesTests/testOpenDeskKeepsPaperAndInkAcrossRotationFilingAndReopen)
