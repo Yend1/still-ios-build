@@ -48,6 +48,14 @@ enum FocusedNotebookFixture {
                 do { try NotebookPIN.set("3141", confirmation: "3141", current: "", for: target.id) }
                 catch { store.error = error.localizedDescription }
             }
+            if ProcessInfo.processInfo.arguments.contains("--focused-backup-picker") {
+                do {
+                    let dir = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+                    let file = dir.appendingPathComponent("Picker test.stillbackup")
+                    let backup = PortableBackup(library: Library(notebooks: [Notebook(title: "Picker restored")]), assets: [:])
+                    try JSONEncoder().encode(backup).write(to: file, options: .atomic)
+                } catch { store.error = error.localizedDescription }
+            }
             if backgroundTest {
                 let size = CGSize(width: 60, height: 80)
                 let image = UIGraphicsImageRenderer(size: size).image { context in

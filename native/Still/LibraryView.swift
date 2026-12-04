@@ -55,8 +55,9 @@ struct LibraryView: View {
     @State private var showBooks = false
     @State private var showShredder = false
     @Binding var pendingBookFiles: [URL]
-    @State private var importing = false
-    @State private var importingLibrary = false
+    @State private var importKind: NotebookImportKind?
+    @State private var restoringBackup = false
+    @State private var restoredNotebooks: Int?
     @State private var libraryRequest: RemarkableLibraryRequest?
     @State private var importedLibraryCount: Int?
     @State private var folderName = ""
@@ -117,7 +118,7 @@ struct LibraryView: View {
     }
 
     private var captureBusy: Bool {
-        opened != nil || showCreate || showSettings || showBooks || showShredder || importing || libraryRequest != nil
+        opened != nil || showCreate || showSettings || showBooks || showShredder || importKind != nil || restoringBackup || restoredNotebooks != nil || libraryRequest != nil
             || share != nil || exporting || epubRequest != nil || remarkableRequest != nil || originalLayerRecovery != nil
             || addingFolder || renamingFolder != nil || importedLibraryCount != nil
             || choosingRecoveryFiles || showingRecoveryFiles
@@ -315,8 +316,9 @@ struct LibraryView: View {
             .safeAreaInset(edge: .bottom) {
                 HStack {
                     Menu {
-                        Button("Import notebook or document", systemImage: "square.and.arrow.down") { importingLibrary = false; importing = true }
-                        Button("Import reMarkable library", systemImage: "folder.badge.plus") { importingLibrary = true; importing = true }
+                        Button("Import notebook or document", systemImage: "square.and.arrow.down") { importKind = .document }
+                        Button("Restore notebook backup", systemImage: "externaldrive.badge.plus") { importKind = .backup }
+                        Button("Import reMarkable library", systemImage: "folder.badge.plus") { importKind = .libraryFolder }
                         if store.library.notebooks.contains(where: \.hasOriginalLayersToRecover) {
                             Button("Recover original layers", systemImage: "square.3.layers.3d") {
                                 choosingRecoveryFiles = true
@@ -332,8 +334,11 @@ struct LibraryView: View {
                 }.padding(.horizontal, 24).padding(.vertical, 12).background(Palette.desk.opacity(0.95))
             }
             .toolbar(.hidden, for: .navigationBar)
+            .disabled(restoringBackup)
             .overlay {
-                if exporting {
+                if restoringBackup {
+                    ProgressView("Restoring notebooks…").padding(16).background(.regularMaterial, in: Capsule())
+                } else if exporting {
                     ProgressView("Preparing PDF…").padding(16)
                         .background(.regularMaterial, in: Capsule()).allowsHitTesting(false)
                 }
@@ -408,10 +413,23 @@ struct LibraryView: View {
                 Button("Save") { if let id = renamingFolder { do { try store.renameFolder(id, to: renamedFolder) } catch { store.error = error.localizedDescription } }; renamingFolder = nil }
                 Button("Cancel", role: .cancel) { renamingFolder = nil }
             }
-            .fileImporter(isPresented: $importing, allowedContentTypes: importingLibrary ? [.folder] : [.notebookBackup, .pdf, .data], allowsMultipleSelection: false) { result in
+            .modifier(NotebookImportSheet(kind: $importKind) { kind, url in
                 do {
-                    guard let url = try result.get().first else { return }
-                    if importingLibrary { libraryRequest = try RemarkableLibraryRequest.read(url); return }
+                    if kind == .libraryFolder { libraryRequest = try RemarkableLibraryRequest.read(url); return }
+                    let isBackup = ["stillbackup", "json"].contains(url.pathExtension.lowercased())
+                    if kind == .backup && !isBackup {
+                        store.error = "Choose a Still notebook backup (.stillbackup)."
+                        return
+                    }
+                    if isBackup {
+                        restoringBackup = true
+                        Task {
+                            defer { restoringBackup = false }
+                            do { restoredNotebooks = try await store.restoreNotebookBackup(from: url) }
+                            catch { store.error = error.localizedDescription }
+                        }
+                        return
+                    }
                     let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
                     switch url.pathExtension.lowercased() {
                     case "pdf": opened = try store.importPDF(url)
@@ -421,7 +439,10 @@ struct LibraryView: View {
                     default: try store.restore(url)
                     }
                 } catch { store.error = error.localizedDescription }
-            }
+            })
+            .alert("Notebook restore", isPresented: Binding(get: { restoredNotebooks != nil }, set: { if !$0 { restoredNotebooks = nil } })) {
+                Button("Done") { restoredNotebooks = nil }
+            } message: { Text("Notebooks added: \(restoredNotebooks ?? 0)") }
             .alert("Library imported", isPresented: Binding(get: { importedLibraryCount != nil }, set: { if !$0 { importedLibraryCount = nil } })) {
                 Button("Done") { importedLibraryCount = nil }
             } message: { Text("Added \(importedLibraryCount ?? 0) notebooks with their folder structure. Original files and library records are included in your Still backup.") }

@@ -11,7 +11,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var share: SharedFile?
     @State private var exportingBackup = false
-    @State private var choosingBackup = false
+    @State private var importKind: NotebookImportKind?
     @State private var restoringBackup = false
     @State private var restoreMessage: String?
     var body: some View {
@@ -54,7 +54,7 @@ struct SettingsView: View {
                     .disabled(exportingBackup)
                     if exportingBackup { ProgressView("Preparing backup…") }
                     Button("Restore notebook backup", systemImage: "externaldrive.badge.plus") {
-                        choosingBackup = true
+                        importKind = .backup
                     }
                     if restoringBackup { ProgressView("Restoring notebooks…") }
                     Text("Restoring adds copies of the notebooks in the backup. For books and reading annotations, use Back up books in Books.").font(.caption).foregroundStyle(.secondary)
@@ -72,25 +72,20 @@ struct SettingsView: View {
             }.accessibilityIdentifier("settings-form")
             }.toolbar(.hidden, for: .navigationBar)
                 .interactiveDismissDisabled(restoringBackup)
-                .fileImporter(isPresented: $choosingBackup, allowedContentTypes: [.notebookBackup, .json, .data, .item]) { result in
-                    switch result {
-                    case .success(let url):
-                        guard ["stillbackup", "json"].contains(url.pathExtension.lowercased()) else {
-                            restoreMessage = "Choose a .stillbackup file or a Still backup saved as .json."
-                            return
-                        }
-                        restoringBackup = true
-                        Task {
-                            defer { restoringBackup = false }
-                            do {
-                                let count = try await store.restoreNotebookBackup(from: url)
-                                restoreMessage = "Added \(count) notebook(s) to the library."
-                            } catch { restoreMessage = error.localizedDescription }
-                        }
-                    case .failure(let error):
-                        if (error as NSError).code != NSUserCancelledError { restoreMessage = error.localizedDescription }
+                .modifier(NotebookImportSheet(kind: $importKind) { _, url in
+                    guard ["stillbackup", "json"].contains(url.pathExtension.lowercased()) else {
+                        restoreMessage = "Choose a .stillbackup file or a Still backup saved as .json."
+                        return
                     }
-                }
+                    restoringBackup = true
+                    Task {
+                        defer { restoringBackup = false }
+                        do {
+                            let count = try await store.restoreNotebookBackup(from: url)
+                            restoreMessage = "Added \(count) notebook(s) to the library."
+                        } catch { restoreMessage = error.localizedDescription }
+                    }
+                })
                 .alert("Notebook restore", isPresented: Binding(get: { restoreMessage != nil }, set: { if !$0 { restoreMessage = nil } })) {
                     Button("Done") { restoreMessage = nil }
                 } message: { Text(restoreMessage ?? "") }

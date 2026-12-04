@@ -69,6 +69,23 @@ import XCTest
         XCTAssertTrue(versionLabel.exists && versionLabel.isHittable)
     }
 
+    func testTapBackupInFilesRestoresToLibrary() {
+        let app = launch(posture: "flat", backupPicker: true)
+        tapButton("Import and quick actions", in: app)
+        tapButton("Restore notebook backup", in: app)
+        let file = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label BEGINSWITH[c] %@", "Picker test")
+        ).firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 20), app.debugDescription)
+        file.tap()
+        let open = app.buttons["Open"].firstMatch
+        if open.exists && open.isHittable { open.tap() }
+        let done = app.alerts["Notebook restore"].buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 20), app.debugDescription)
+        done.tap()
+        XCTAssertTrue(app.buttons["Open Picker restored"].waitForExistence(timeout: 10))
+    }
+
     func testOpenColdLaunchShowsLibrary() {
         let start = ProcessInfo.processInfo.systemUptime
         let app = launch(posture: "flat")
@@ -98,11 +115,12 @@ import XCTest
         XCTAssertFalse(app.descendants(matching: .any)["launch-closed-cover"].firstMatch.exists)
     }
 
-    private func launch(posture: String, protectProject: Bool = false) -> XCUIApplication {
+    private func launch(posture: String, protectProject: Bool = false, backupPicker: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchArguments = ["--focused-notebook-tests", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        if backupPicker { app.launchArguments.append("--focused-backup-picker") }
         if protectProject { app.launchArguments.append("--focused-locked-notebook") }
         app.launchEnvironment["STILL_FOCUSED_RUN"] = UUID().uuidString
         app.launchEnvironment["STILL_FOCUSED_LAUNCH_POSTURE"] = posture
