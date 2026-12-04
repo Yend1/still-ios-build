@@ -49,7 +49,12 @@ struct SettingsView: View {
                 }
                 SyncSettingsSection(controller: store.syncController)
                 Section("About") {
-                    Text("Still 0.1")
+                    if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                       let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
+                        LabeledContent("Version") {
+                            Text(verbatim: "\(version) (Build \(build))")
+                        }
+                    }
                 }
             }.accessibilityIdentifier("settings-form")
             }.toolbar(.hidden, for: .navigationBar)

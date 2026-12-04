@@ -33,6 +33,29 @@ import XCTest
         waitForHittable(app.buttons["New notebook"], in: app)
     }
 
+    func testLibraryHeadingAndInstalledVersion() throws {
+        let app = launch(posture: "flat")
+        let title = app.staticTexts["Notebooks"]
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        XCTAssertLessThan(title.frame.height, 60, "The library title should fit on one line")
+        for button in ["open-bookshelf", "library-shredder", "Settings"] {
+            XCTAssertTrue(app.buttons[button].isHittable)
+            XCTAssertFalse(title.frame.intersects(app.buttons[button].frame))
+        }
+        tapButton("Settings", in: app)
+        let metadata = Bundle(for: Self.self)
+        let version = try XCTUnwrap(metadata.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+        let build = try XCTUnwrap(metadata.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
+        let versionLabel = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@ OR value == %@", "\(version) (Build \(build))", "\(version) (Build \(build))")
+        ).firstMatch
+        for _ in 0..<10 {
+            if versionLabel.exists && versionLabel.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(versionLabel.exists && versionLabel.isHittable)
+    }
+
     func testOpenColdLaunchShowsLibrary() {
         let start = ProcessInfo.processInfo.systemUptime
         let app = launch(posture: "flat")

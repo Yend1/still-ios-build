@@ -167,35 +167,7 @@ struct LibraryView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    HStack(alignment: .top) {
-                        Text(section == .all ? "Notebooks" : section.title(in: store.library))
-                            .font(.system(size: 40, weight: .regular, design: .serif))
-                            .foregroundStyle(Palette.ink)
-                            .accessibilityAddTraits(.isHeader)
-                        Spacer(minLength: 0)
-                        Button { searchFocused = false; showBooks = true } label: {
-                            VStack(spacing: 4) {
-                                Image(systemName: "books.vertical")
-                                    .font(.system(size: 17, weight: .medium))
-                                Text("Books").font(.caption2.weight(.semibold))
-                            }
-                            .frame(width: 48, height: 44)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Books")
-                        .accessibilityIdentifier("open-bookshelf")
-                        Button { searchFocused = false; showShredder = true } label: {
-                            VStack(spacing: 4) {
-                                Image(systemName: "scissors").font(.system(size: 17, weight: .medium))
-                                Text("Shredder").font(.caption2.weight(.semibold))
-                            }.frame(minWidth: 48, minHeight: 44).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Shredder")
-                        .accessibilityIdentifier("library-shredder")
-                        Button { showSettings = true } label: { Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44) }.accessibilityLabel("Settings")
-                    }
+                    libraryHeader
                     HStack {
                         Image(systemName: "magnifyingglass")
                         TextField("Search notebooks and pages", text: $search)
@@ -501,6 +473,55 @@ struct LibraryView: View {
         }
         .modifier(NotebookRainScope(open: opened != nil))
     }
+    private var libraryHeading: some View {
+        Text(section == .all ? "Notebooks" : section.title(in: store.library))
+            .font(.system(size: 40, weight: .regular, design: .serif))
+            .foregroundStyle(Palette.ink)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var libraryActions: some View {
+        HStack(spacing: 8) {
+            Button { searchFocused = false; showBooks = true } label: {
+                VStack(spacing: 4) {
+                    Image(systemName: "books.vertical")
+                        .font(.system(size: 17, weight: .medium))
+                    Text("Books").font(.caption2.weight(.semibold))
+                }
+                .frame(width: 48, height: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Books")
+            .accessibilityIdentifier("open-bookshelf")
+            Button { searchFocused = false; showShredder = true } label: {
+                VStack(spacing: 4) {
+                    Image(systemName: "scissors").font(.system(size: 17, weight: .medium))
+                    Text("Shredder").font(.caption2.weight(.semibold))
+                }.frame(minWidth: 48, minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Shredder")
+            .accessibilityIdentifier("library-shredder")
+            Button { showSettings = true } label: { Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44) }.accessibilityLabel("Settings")
+        }
+    }
+
+    private var libraryHeader: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack {
+                libraryHeading.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 8)
+                libraryActions.fixedSize(horizontal: true, vertical: false)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                libraryHeading.fixedSize(horizontal: false, vertical: true)
+                libraryActions
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private var folderNavigation: some View {
         let counts = store.library.activeNotebookCountsByFolder
         return VStack(alignment: .leading, spacing: 12) {
