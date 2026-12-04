@@ -33,6 +33,19 @@ import XCTest
         waitForHittable(app.buttons["New notebook"], in: app)
     }
 
+    func testQuickActionsAndSavedStickyNoteOpenPaperDesk() {
+        let app = launch(posture: "flat")
+        tapButton("Import and quick actions", in: app)
+        tapButton("Sticky notes", in: app)
+        tapButton("sticky-pad-wide", in: app)
+        if !app.buttons["Back to notebooks"].isHittable { tapButton("Show tools", in: app) }
+        tapButton("Back to notebooks", in: app)
+        tapButton("Open Sticky Notes folder", in: app)
+        tapButton("Open Quick note 1", in: app)
+        XCTAssertTrue(app.buttons["sticky-pad-list"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Recent"].exists)
+    }
+
     func testLibraryHeadingAndInstalledVersion() throws {
         let app = launch(posture: "flat")
         let title = app.staticTexts["Notebooks"]

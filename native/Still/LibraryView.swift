@@ -126,10 +126,10 @@ struct LibraryView: View {
         guard automaticCaptureAllowed, !captureBusy, pendingBookFiles.isEmpty, captureFlow.pending == .capture else { return }
         openStickyNotes(.fold)
     }
-    private func openStickyNotes(_ entry: StickyEntry) {
+    private func openStickyNotes(_ entry: StickyEntry, selecting noteID: UUID? = nil) {
         guard !captureBusy, !store.isLoading else { return }
         do {
-            let id = try store.resumeClosedCapture()
+            let id = try store.resumeClosedCapture(selecting: noteID)
             if entry == .library { didChooseStickyNotes() }
             captureFlow.finish()
             stickyEntry = entry
@@ -138,6 +138,17 @@ struct LibraryView: View {
             opened = id
         } catch { captureFlow.finish(); store.error = error.localizedDescription }
     }
+    private func openLibraryItem(_ book: Notebook, pageID: UUID? = nil) {
+        guard book.deletedAt == nil else { return }
+        if book.kind == .quickNote, book.pages.count == 1, !NotebookPIN.isLocked(book.id) {
+            openStickyNotes(.library, selecting: book.id)
+        } else {
+            openedPageID = pageID
+            openedForReading = pageID != nil
+            opened = book.id
+        }
+    }
+
     private var canShowPendingBooks: Bool {
         automaticCaptureAllowed && !captureBusy && !pendingBookFiles.isEmpty && store.error == nil
     }
@@ -242,7 +253,7 @@ struct LibraryView: View {
                             Text("Matching pages · \(found.total)").font(.caption).foregroundStyle(Palette.muted)
                             ForEach(found.hits) { hit in
                                 Button {
-                                    openedPageID = hit.pageID; openedForReading = true; opened = hit.bookID
+                                    if let book = store.notebook(hit.bookID) { openLibraryItem(book, pageID: hit.pageID) }
                                 } label: { SearchHitRow(hit: hit).padding(.horizontal, 16).background(.white.opacity(0.4), in: RoundedRectangle(cornerRadius: 10)) }.buttonStyle(.plain).accessibilityLabel("Open page \(hit.pageIndex + 1) in \(hit.title)")
                             }
                             if found.total > found.hits.count { Text("Showing the first 20 pages. Narrow your search to find more.").font(.caption).foregroundStyle(.secondary) }
@@ -250,7 +261,7 @@ struct LibraryView: View {
                     }
                     LazyVGrid(columns: layout.columns, spacing: 24) {
                         ForEach(books) { book in
-                            Button { if book.deletedAt == nil { openedPageID = nil; openedForReading = false; opened = book.id } } label: {
+                            Button { openLibraryItem(book) } label: {
                                 if layout == .list {
                                     HStack(spacing: 16) { LibraryCoverView(book: book, assets: store.assets, locked: locked?.contains(book.id), renderer: thumbnailRenderer).frame(width: 56, height: 76); VStack(alignment: .leading) { Text(book.title).font(.system(size: 19, design: .serif)); Text(pageCaption(book)).font(.caption).foregroundStyle(Palette.muted) }; Spacer(); if book.favorite { Image(systemName: "star.fill").font(.caption).foregroundStyle(Palette.accent) } }
                                 } else {

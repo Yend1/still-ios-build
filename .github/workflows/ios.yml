@@ -71,7 +71,9 @@ jobs:
           if [[ "${{ matrix.suite }}" == reader ]]; then
             test_args+=(-only-testing:StillFocusedUITests/ReaderLandscapeJourneyTests)
           elif [[ "${{ inputs.task }}" == library-update ]]; then
-            test_args+=(-only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testLibraryHeadingAndInstalledVersion)
+            test_args+=(-only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testLibraryHeadingAndInstalledVersion
+                       -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testQuickActionsAndSavedStickyNoteOpenPaperDesk
+                       -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testPaperPadsOpenFromLibraryAndReturnInOneTap)
           elif [[ "${{ inputs.task }}" == desk-tests ]]; then
             test_args+=(-only-testing:StillFocusedTests/RecentClosedNotesTests/testOpenPadWritesOnTheSameCanvasInPortraitAndLandscape
                        -only-testing:StillFocusedTests/RecentClosedNotesTests/testOpenDeskKeepsPaperAndInkAcrossRotationFilingAndReopen)

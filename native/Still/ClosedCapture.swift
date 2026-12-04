@@ -490,7 +490,7 @@ extension NotebookStore {
         nextCardColor(for: slot, in: library.closedStickySlots ?? ClosedStickySlots())
     }
 
-    func resumeClosedCapture() throws -> UUID {
+    func resumeClosedCapture(selecting selectedID: UUID? = nil) throws -> UUID {
         try requireWritableLibrary()
         var slots = library.closedStickySlots ?? ClosedStickySlots()
         guard let locked = NotebookPIN.lockedNotebookIDs() else { throw NotebookPIN.Failure.unavailable }
@@ -501,6 +501,14 @@ extension NotebookStore {
         }
         if let bottom = slots.bottom, bottom != slots.top { slots.mostRecent = bottom }
         slots.bottom = nil
+        if let selectedID {
+            guard closedCard(selectedID, locked: locked) != nil else { throw ClosedCaptureError.changedCard }
+            if slots.top != selectedID, let previous = closedCard(slots.top, locked: locked), hasRecentContent(previous) {
+                slots.mostRecent = previous.id
+            }
+            slots.top = selectedID
+            recordNotebookOpened(selectedID)
+        }
         if closedCard(slots.top, locked: locked) == nil {
             slots.top = nil
             slots.top = createQuickNote(color: nextCardColor(for: .top, in: slots))
