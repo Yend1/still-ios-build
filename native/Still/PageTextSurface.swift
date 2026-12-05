@@ -12,6 +12,8 @@ struct PageTextItem: Identifiable {
 struct PageTextSurface: UIViewRepresentable {
     var items: [PageTextItem]
     var editable: Bool
+    var selectedID: UUID?
+    let select: (UUID?) -> Void
     let claim: (UUID) -> Bool
     let save: (PageTextItem, PageTextBlock) -> Bool
     let edit: (PageTextItem) -> Void
@@ -27,6 +29,7 @@ final class PageTextCanvas: UIView, UIGestureRecognizerDelegate {
     private var selected: UUID?
     private enum Mode { case move, rotate, scale }
     private var drag: (item: PageTextItem, start: CGPoint, mode: Mode)?
+    private var contact: (item: PageTextItem, start: CGPoint, mode: Mode)?
     private var preview: PageTextBlock?
     private weak var host: UIView?
     private let tap = UITapGestureRecognizer()
@@ -60,6 +63,7 @@ final class PageTextCanvas: UIView, UIGestureRecognizerDelegate {
 
     func configure(_ value: PageTextSurface) {
         input = value
+        selected = value.selectedID
         var next: [UUID: AccessibleText] = [:]
         accessibilityElements = value.items.map { item in
             let element = accessible[item.id] ?? AccessibleText(accessibilityContainer: self)
@@ -74,6 +78,17 @@ final class PageTextCanvas: UIView, UIGestureRecognizerDelegate {
             }
             next[item.id] = element
             return element
+        }
+        if value.editable, let focus = value.items.first(where: { $0.id == selected && !$0.locked }) {
+            let controls = handles(focus.block).enumerated().map { index, point in
+                let element = UIAccessibilityElement(accessibilityContainer: self)
+                element.accessibilityIdentifier = index == 0 ? "text-rotation-handle" : "text-scale-handle-\(index)"
+                element.accessibilityLabel = index == 0 ? "Rotation handle" : "Scale handle"
+                element.accessibilityFrameInContainerSpace = CGRect(x: point.x - 6 * unit, y: point.y - 6 * unit,
+                                                                   width: 12 * unit, height: 12 * unit)
+                return element
+            }
+            accessibilityElements?.append(contentsOf: controls)
         }
         accessible = next
         if !value.editable || !value.items.contains(where: { $0.id == selected && !$0.locked }) {
@@ -96,6 +111,7 @@ final class PageTextCanvas: UIView, UIGestureRecognizerDelegate {
     func detach() {
         for gesture in [tap, doubleTap, pan] as [UIGestureRecognizer] { gesture.view?.removeGestureRecognizer(gesture) }
         host = nil
+        contact = nil
         preview = nil
         drag = nil
     }
@@ -127,7 +143,13 @@ final class PageTextCanvas: UIView, UIGestureRecognizerDelegate {
             if candidate is UIControl { return false }
             v = candidate.superview
         }
-        return hit(touch.location(in: self)) != nil || (gesture === tap && selected != nil)
+        let point = touch.location(in: self)
+        let target = hit(point)
+        if gesture === pan {
+            contact = target.map { ($0.0, point, $0.1) }
+            return contact != nil
+        }
+        return target != nil || (gesture === tap && selected != nil)
     }
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
         gesture === pan && (other is FingerPageTurn || other is UIPanGestureRecognizer) && other !== pan
@@ -135,21 +157,22 @@ final class PageTextCanvas: UIView, UIGestureRecognizerDelegate {
     @objc private func selectText(_ gesture: UITapGestureRecognizer) {
         if let (item, _) = hit(gesture.location(in: self)), input?.claim(item.layerID) == true { selected = item.id }
         else { selected = nil }
+        input?.select(selected)
         setNeedsDisplay()
     }
     @objc private func editText(_ gesture: UITapGestureRecognizer) {
         if let (item, _) = hit(gesture.location(in: self)), input?.claim(item.layerID) == true {
-            selected = item.id; setNeedsDisplay(); input?.edit(item)
+            selected = item.id; input?.select(selected); setNeedsDisplay(); input?.edit(item)
         }
     }
     @objc private func moveText(_ gesture: UIPanGestureRecognizer) {
         let p = gesture.location(in: self)
         if gesture.state == .began {
-            let delta = gesture.translation(in: self)
-            let start = CGPoint(x: p.x - delta.x, y: p.y - delta.y)
-            guard let (item, mode) = hit(start), input?.claim(item.layerID) == true else { return }
-            selected = item.id
-            drag = (item, start, mode)
+            guard let contact, input?.claim(contact.item.layerID) == true else { return }
+            selected = contact.item.id
+            input?.select(selected)
+            drag = contact
+            self.contact = nil
         }
         guard let drag else { return }
         var b = drag.item.block

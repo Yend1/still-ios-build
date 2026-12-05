@@ -196,11 +196,13 @@ import XCTest
         start.press(forDuration: 0.15, thenDragTo: start.withOffset(CGVector(dx: 32, dy: 42)))
         XCTAssertGreaterThan(item.frame.midY, initial.midY + 25)
         let moved = item.frame
-        let edge = item.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+        let scaleHandle = app.descendants(matching: .any)["text-scale-handle-3"].firstMatch
+        XCTAssertTrue(scaleHandle.waitForExistence(timeout: 6), app.debugDescription)
+        let edge = scaleHandle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         edge.press(forDuration: 0.15, thenDragTo: edge.withOffset(CGVector(dx: 24, dy: 8)))
         XCTAssertGreaterThan(item.frame.width, moved.width + 16)
         let scaled = item.frame
-        let knob = item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -22))
+        let knob = app.descendants(matching: .any)["text-rotation-handle"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let right = item.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: 14, dy: 0))
         knob.press(forDuration: 0.15, thenDragTo: right)
         XCTAssertGreaterThan(item.frame.height, scaled.height + 16)

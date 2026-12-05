@@ -6,13 +6,13 @@ on:
       task:
         description: Build the installer, run the simulator checks, or do both
         type: choice
-        options: [both, library-update, library-tests, desk-tests, installer, launch-update, tests, reader-tests, ink-update, ink-tests, shred-update, shred-tests, cover-update, cover-tests, cover-pen-update, desk-tools-update, desk-tools-tests, navigation-tests, performance-update, performance-tests, cover-ink-update, cover-ink-tests]
+        options: [desk-text-update, desk-text-tests, both, library-update, library-tests, desk-tests, installer, launch-update, tests, reader-tests, ink-update, ink-tests, shred-update, shred-tests, cover-update, cover-tests, cover-pen-update, desk-tools-update, desk-tools-tests, navigation-tests, performance-update, performance-tests, cover-ink-update, cover-ink-tests]
         default: both
 permissions:
   contents: read
 jobs:
   installer:
-    if: inputs.task == 'both' || inputs.task == 'library-update' || inputs.task == 'installer' || inputs.task == 'launch-update' || inputs.task == 'ink-update' || inputs.task == 'shred-update' || inputs.task == 'cover-update' || inputs.task == 'cover-pen-update' || inputs.task == 'desk-tools-update' || inputs.task == 'performance-update' || inputs.task == 'cover-ink-update'
+    if: inputs.task == 'desk-text-update' || inputs.task == 'both' || inputs.task == 'library-update' || inputs.task == 'installer' || inputs.task == 'launch-update' || inputs.task == 'ink-update' || inputs.task == 'shred-update' || inputs.task == 'cover-update' || inputs.task == 'cover-pen-update' || inputs.task == 'desk-tools-update' || inputs.task == 'performance-update' || inputs.task == 'cover-ink-update'
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
@@ -82,6 +82,9 @@ jobs:
             test_args+=(-only-testing:StillFocusedTests/NotebookPageLinkTests/testExportedNotebookBackupIsSelectableAndRestores
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testTapBackupInFilesRestoresToLibrary
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testBookAndBackupCopiedFromFilesImportWithOneTap)
+          elif [[ "${{ inputs.task }}" == desk-text-* ]]; then
+            test_args+=(-only-testing:StillFocusedTests/PositionedTextTests -only-testing:StillFocusedTests/AreaRecognitionTests
+                       -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testDoubleTapConvertedWordAfterMovingIt)
           elif [[ "${{ inputs.task }}" == desk-tools-* ]]; then
             test_args+=(-only-testing:StillFocusedTests/PositionedTextTests -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testDoubleTapConvertedWordAfterMovingIt -only-testing:StillFocusedTests/FountainSoundTests -only-testing:StillFocusedTests/AreaRecognitionTests
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testOpenStickyDeskToolsCanMoveToPaperOptions

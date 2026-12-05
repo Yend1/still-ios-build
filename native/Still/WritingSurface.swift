@@ -160,6 +160,7 @@ import UIKit.UIGestureRecognizerSubclass
 
     func finishPageLinkRequest() { requestedNotebookDestination = nil }
     @Published var requestedQuickNoteID: UUID?
+    @Published var selectedTextBlockID: UUID?
     @Published var selectionRecognition: SelectionRecognitionRequest?
     @Published var stickyShelf: StickyShelfState = .closed
     @Published var pageLinkPlacement: PageLinkPlacement?
@@ -851,7 +852,10 @@ struct NotebookPageView: View {
             (layer.textBlocks ?? []).map { PageTextItem(layerID: layer.id, locked: layer.locked, opacity: layer.opacity, block: $0) }
         }
         return PageTextSurface(items: items, editable: !session.readOnly && !session.isTurning && !session.isWriting
-            && !session.stickyShelf.isOpen && session.pageLinkPlacement == nil, claim: { layer in
+            && !session.stickyShelf.isOpen && session.pageLinkPlacement == nil,
+            selectedID: session.selectedTextBlockID, select: { id in
+                if session.selectedTextBlockID != id { session.selectedTextBlockID = id }
+            }, claim: { layer in
                 session.claim(pageID: page.id, hostID: hostID, layerID: layer)
             }, save: saveBlock, edit: { item in editedWords = item.block.text; editingBlock = item })
     }
