@@ -144,7 +144,7 @@ enum NotebookToolbarTool: Equatable {
         }
     }
 
-    private var editor: some View {
+    private var editorCanvas: some View {
         GeometryReader { geo in
             let desk = stickySlot == nil ? nil : stickyDeskSize
             let size = desk ?? geo.size
@@ -210,6 +210,10 @@ enum NotebookToolbarTool: Equatable {
             }
         }
         .statusBarHidden()
+    }
+
+    private var observedEditor: some View {
+        editorCanvas
         .onChange(of: navigationSequence) { _, _ in
             if let initialPageID { openPage(initialPageID) }
             session.readOnly = startInReadingMode
@@ -289,6 +293,10 @@ enum NotebookToolbarTool: Equatable {
             if let value, let target = book?.pages.firstIndex(where: { $0.id == value }) { index = target }
             session.requestedPageID = nil
         }
+    }
+
+    private var editor: some View {
+        observedEditor
         .sheet(item: $share) { ActivitySheet(items: [$0.url]) }
         .sheet(item: $remarkableSource) { RemarkableSourceView(request: $0) }
         .onChange(of: session.requestedQuickNoteID) { _, value in
