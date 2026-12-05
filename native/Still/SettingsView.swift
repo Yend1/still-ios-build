@@ -9,6 +9,7 @@ extension UTType {
 struct SettingsView: View {
     @ObservedObject var store: NotebookStore
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(FountainPlayback.setting) private var fountainSound = false
     @State private var share: SharedFile?
     @State private var exportingBackup = false
     @State private var importKind: NotebookImportKind?
@@ -30,6 +31,9 @@ struct SettingsView: View {
                     Toggle("Warm paper", isOn: binding(\.warmPaper))
                     Toggle("Page curl animation", isOn: binding(\.pageCurl))
                     Toggle("Gentle haptics", isOn: binding(\.haptics))
+                }
+                Section("Experimental") {
+                    Toggle("Fountain pen sound", isOn: $fountainSound)
                 }
                 PaperDisplaySettingsSection()
                 Section("Privacy") {

@@ -83,7 +83,7 @@ jobs:
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testTapBackupInFilesRestoresToLibrary
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testBookAndBackupCopiedFromFilesImportWithOneTap)
           elif [[ "${{ inputs.task }}" == desk-tools-* ]]; then
-            test_args+=(-only-testing:StillFocusedTests/AreaRecognitionTests
+            test_args+=(-only-testing:StillFocusedTests/FountainSoundTests -only-testing:StillFocusedTests/AreaRecognitionTests
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testOpenStickyDeskToolsCanMoveToPaperOptions
                        -only-testing:StillFocusedUITests/ClosedStickyShelfJourneyTests/testToolsCanBeDraggedOffThePaperAndOpenedOnTheShelf
                        -only-testing:StillFocusedUITests/ClosedStickyShelfJourneyTests/testPullingDownFilesTheWritingNoteAndTappingItsThumbnailReopensIt)

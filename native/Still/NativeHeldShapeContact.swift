@@ -15,6 +15,8 @@ import UIKit.UIGestureRecognizerSubclass
     private var pressure: CGFloat = 0.5
     private var azimuth: CGFloat = 0
     private var altitude: CGFloat = .pi / 2
+    private var soundPoint: CGPoint?
+    private var soundTime: TimeInterval = 0
     private var tookOver = false
     private var canvas: NotebookCanvas? { view as? NotebookCanvas }
 
@@ -26,6 +28,11 @@ import UIKit.UIGestureRecognizerSubclass
               let touch = touches.first(where: { $0.type == .pencil }) else { return }
         pencil = touch
         self.tool = tool
+        if tool.inkType == .fountainPen && UserDefaults.standard.bool(forKey: FountainPlayback.setting) {
+            soundPoint = touch.preciseLocation(in: canvas.window)
+            soundTime = touch.timestamp
+            FountainPlayback.shared.begin()
+        }
         pressure = 0.5
         baseline = canvas.drawing
         sampleNib(touch, in: canvas)
@@ -37,7 +44,20 @@ import UIKit.UIGestureRecognizerSubclass
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let pencil, touches.contains(pencil), let canvas else { return }
         for sample in event.coalescedTouches(for: pencil) ?? [pencil] {
-            if !tookOver { sampleNib(sample, in: canvas) }
+            if !tookOver {
+                sampleNib(sample, in: canvas)
+                if let previous = soundPoint, sample.timestamp > soundTime {
+                    let point = sample.preciseLocation(in: canvas.window)
+                    let dx = point.x - previous.x, dy = point.y - previous.y
+                    let heading = atan2(dy, dx)
+                    let sound = NibMotion(distance: hypot(dx, dy), elapsed: sample.timestamp - soundTime,
+                                          force: pressure, tilt: altitude,
+                                          acrossNib: sin(heading - sample.azimuthAngle(in: canvas.window)))
+                    FountainPlayback.shared.source.updateLevel(sound.level, brightness: sound.brightness)
+                    soundPoint = point
+                    soundTime = sample.timestamp
+                }
+            }
             hold.move(to: sample.preciseLocation(in: canvas))
         }
     }
@@ -55,6 +75,7 @@ import UIKit.UIGestureRecognizerSubclass
         guard let canvas, let baseline, let tool else { return }
         if !tookOver {
             guard canTakeOver?() == true else { hold.cancel(); return }
+            stopSound()
             tookOver = true
             canvas.drawingGestureRecognizer.isEnabled = false
             // Cancellation can finish a provisional stroke on some PencilKit versions.
@@ -85,7 +106,15 @@ import UIKit.UIGestureRecognizerSubclass
     }
     func cancelTracking() { finish(with: nil) }
 
+    private func stopSound() {
+        if soundPoint != nil {
+            soundPoint = nil
+            FountainPlayback.shared.end()
+        }
+    }
+
     private func finish(with stroke: PKStroke?) {
+        stopSound()
         let shouldFinish = tookOver
         let original = baseline
         tookOver = false
