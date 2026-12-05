@@ -102,6 +102,7 @@ enum NotebookToolbarTool: Equatable {
     @State private var deletingStickyLayer: PlacedNoteTarget?
     enum Panel: String, Identifiable { case tools, paper, layers, pages, text, details, contents, search, bookmarks, conversion, quickNotes, placeQuickNote, pageLinks, rain; var id: String { rawValue } }
     private var book: Notebook? { store.notebook(bookID) }
+    private var pageIDs: [UUID] { book?.pages.map(\.id) ?? [] }
     private var page: NotePage? { guard let b = book, b.pages.indices.contains(index) else { return nil }; return b.pages[index] }
 
     init(store: NotebookStore, bookID: UUID, initialPageID: UUID? = nil, startInReadingMode: Bool = false,
@@ -212,7 +213,7 @@ enum NotebookToolbarTool: Equatable {
         .statusBarHidden()
     }
 
-    private var observedEditor: some View {
+    private var navigationRequests: some View {
         editorCanvas
         .onChange(of: navigationSequence) { _, _ in
             if let initialPageID { openPage(initialPageID) }
@@ -234,6 +235,10 @@ enum NotebookToolbarTool: Equatable {
         .onChange(of: session.tool) { _, pen in
             if stickySlot == nil && pen.isWritingPen { lastWritingPen = pen.rawValue }
         }
+    }
+
+    private var editorLifecycle: some View {
+        navigationRequests
         .onAppear {
             if !initialized {
                 if stickySlot == nil {
@@ -247,7 +252,7 @@ enum NotebookToolbarTool: Equatable {
                 initialized = true
             }
             session.activePageID = page?.id; store.rememberPage(bookID, index: index)
-            spreadNavigation.reconcile(current: page?.id, pages: book?.pages.map(\.id) ?? [])
+            spreadNavigation.reconcile(current: page?.id, pages: pageIDs)
         }
         .task(id: bookID) {
             do {
@@ -260,9 +265,13 @@ enum NotebookToolbarTool: Equatable {
         .onChange(of: store.library.preferences.toolWidths) { _, values in session.refreshToolSettings(values) }
         .onChange(of: store.library.preferences.toolWidthPresets) { _, values in session.refreshWidthPresets(values) }
         .onChange(of: store.library.preferences.toolDensities) { _, values in session.refreshDensitySettings(values) }
+    }
+
+    private var pageObservers: some View {
+        editorLifecycle
         .onChange(of: index) { _, value in
             if let placement = session.pageLinkPlacement, placement.sourcePageID != page?.id { session.pageLinkPlacement = nil }
-            spreadNavigation.reconcile(current: page?.id, pages: book?.pages.map(\.id) ?? [])
+            spreadNavigation.reconcile(current: page?.id, pages: pageIDs)
             store.rememberPage(bookID, index: value)
         }
         .onChange(of: session.activePageID) { _, id in
@@ -271,9 +280,13 @@ enum NotebookToolbarTool: Equatable {
         .onChange(of: book?.pages.map(\.id)) { _, _ in
             // Page actions already update index to their intended destination.
             // The active canvas may still be the old page until its curl ends.
-            spreadNavigation.reconcile(current: page?.id ?? session.activePageID, pages: book?.pages.map(\.id) ?? [])
+            spreadNavigation.reconcile(current: page?.id ?? session.activePageID, pages: pageIDs)
             if let active = spreadNavigation.active, let position = book?.pages.firstIndex(where: { $0.id == active }) { index = position }
         }
+    }
+
+    private var observedEditor: some View {
+        pageObservers
         .onChange(of: session.isWriting) { _, _ in applyPendingSpread() }
         .onChange(of: session.isTurning) { _, _ in applyPendingSpread() }
         .onChange(of: session.readOnly) { _, reading in if reading { toolPalette = nil } }
@@ -885,7 +898,7 @@ enum NotebookToolbarTool: Equatable {
     private func applyPendingSpread() {
         guard let value = pendingSpread, !navigationBusy, automaticCaptureAllowed else { return }
         store.flushNavigationEdits()
-        spreadNavigation.setSpread(value, current: page?.id, pages: book?.pages.map(\.id) ?? [])
+        spreadNavigation.setSpread(value, current: page?.id, pages: pageIDs)
         pendingSpread = nil
     }
     private var navigationBusy: Bool {
@@ -926,7 +939,7 @@ enum NotebookToolbarTool: Equatable {
         guard !session.isWriting, !session.isTurning, Date().timeIntervalSince(lastTurn) > 0.65 else { return }
         lastTurn = Date()
         if spreadNavigation.isSpread {
-            if let destination = spreadNavigation.destination(direction, pages: book?.pages.map(\.id) ?? []) { openPage(destination) }
+            if let destination = spreadNavigation.destination(direction, pages: pageIDs) { openPage(destination) }
             return
         }
         if direction > 0 && index == (book?.pages.count ?? 1) - 1 { addPage() }
