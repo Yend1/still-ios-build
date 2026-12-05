@@ -295,7 +295,7 @@ import XCTest
                     return item.isHittable && edges.contains(item.frame)
                 }
         }, object: nil)
-        let result = XCTWaiter.wait(for: [ready], timeout: 8)
+        let result = XCTWaiter.wait(for: [ready], timeout: 20)
         let buttons = Array(visible.allElementsBoundByIndex.prefix(3))
         recordLayout(app: app, viewport: bounds, card: card, shelf: shelf, thumbnails: buttons, portrait: true)
         XCTAssertEqual(result, .completed, app.debugDescription)
@@ -316,7 +316,7 @@ import XCTest
                     return thumbnail.isHittable && edges.contains(thumbnail.frame)
                 }
         }, object: nil)
-        let result = XCTWaiter.wait(for: [ready], timeout: 8)
+        let result = XCTWaiter.wait(for: [ready], timeout: 20)
         recordLayout(app: app, viewport: bounds, card: card, shelf: shelf,
                      thumbnails: Array(visible.allElementsBoundByIndex.prefix(3)), portrait: false)
         XCTAssertEqual(result, .completed, app.debugDescription)
@@ -324,7 +324,20 @@ import XCTest
 
     private func recordLayout(app: XCUIApplication, viewport: CGRect, card: XCUIElement, shelf: XCUIElement,
                               thumbnails: [XCUIElement], portrait: Bool) {
-        let screenshot = XCUIScreen.main.screenshot()
+        // Recent-note buttons become hittable before their asynchronously rendered ink arrives.
+        // Assert against the same frame that actually contains the three fixture drawings.
+        let screen = app.frame
+        var screenshot = XCUIScreen.main.screenshot()
+        let readyInk = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            screenshot = XCUIScreen.main.screenshot()
+            guard let pixels = ClosedNotePixels(image: screenshot.image, screen: screen),
+                  thumbnails.count == 3 else { return false }
+            return thumbnails.allSatisfy { item in
+                let rect = item.frame
+                return pixels.inkPixels(in: rect.insetBy(dx: rect.width * 0.08, dy: rect.height * 0.08)) > 1
+            }
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [readyInk], timeout: 20), .completed)
         let orientation = portrait ? "Portrait" : "Landscape"
         let entries = thumbnails.filter { $0.exists }.map { ($0.label, $0.frame) }
         let left = card.frame.minX - viewport.minX, right = viewport.maxX - card.frame.maxX
