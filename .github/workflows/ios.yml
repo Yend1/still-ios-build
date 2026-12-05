@@ -66,7 +66,6 @@ jobs:
           device="$(xcrun simctl list devices available -j | python3 scripts/select-ios-simulator.py 27.1 ${{ matrix.suite }})"
           xcrun simctl bootstatus "$device" -b > "$RUNNER_TEMP/simulator-boot.log" 2>&1 &
           cd native
-          xcodegen generate --spec focused-project.yml --project .
           test_args=()
           if [[ "${{ matrix.suite }}" == reader ]]; then
             test_args+=(-only-testing:StillFocusedUITests/ReaderLandscapeJourneyTests)
@@ -132,6 +131,7 @@ jobs:
           else
             test_args+=(-skip-testing:StillFocusedUITests/ReaderLandscapeJourneyTests)
           fi
+          xcodegen generate --spec focused-project.yml --project .
           xcodebuild "${test_args[@]}" -project Still.xcodeproj -scheme StillFocused -configuration Debug \
             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
             -collect-test-diagnostics never -resultBundlePath "$RUNNER_TEMP/StillFocused.xcresult" \
