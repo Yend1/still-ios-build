@@ -436,22 +436,45 @@ enum PageRenderer {
 /// Both the page bitmap and Vision can take longer than a Pencil frame.
 /// Run them serially off the editor actor, using an immutable page snapshot.
 actor HandwritingRecognition {
-    func image(page: NotePage, assets: URL) throws -> CGImage {
+    func image(page: NotePage, assets: URL, scope: RecognitionScope = .handwriting) throws -> CGImage {
         try Task.checkCancellation()
         return try autoreleasepool {
-            let ink = PageRenderer.image(page: page, assets: assets, warm: false, handwritingOnly: true)
+            let ink: UIImage
+            switch scope {
+            case .handwriting:
+                ink = PageRenderer.image(page: page, assets: assets, warm: false, handwritingOnly: true)
+            case .visiblePage:
+                ink = PageRenderer.image(page: page, assets: assets, warm: false)
+            case .area(let polygon):
+                guard InkRegion.valid([polygon]) else { throw CocoaError(.fileReadCorruptFile) }
+                let path = InkRegion.path(polygon)
+                let bounds = path.boundingBoxOfPath.insetBy(dx: -4, dy: -4).intersection(page.canvas.rect).integral
+                guard !bounds.isNull, !bounds.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+                let format = UIGraphicsImageRendererFormat()
+                format.opaque = true
+                format.scale = InkRasterResolution.scale(for: bounds.size, requested: 2)
+                ink = UIGraphicsImageRenderer(size: bounds.size, format: format).image { renderer in
+                    let c = renderer.cgContext
+                    c.setFillColor(UIColor.white.cgColor)
+                    c.fill(CGRect(origin: .zero, size: bounds.size))
+                    c.translateBy(x: -bounds.minX, y: -bounds.minY)
+                    c.addPath(path)
+                    c.clip(using: .evenOdd)
+                    PageRenderer.draw(page: page, assets: assets, in: c, warm: false)
+                }
+            }
             guard let image = ink.cgImage else { throw CocoaError(.fileReadUnknown) }
             return image
         }
     }
 
-    func text(page: NotePage, assets: URL) async throws -> String {
+    func text(page: NotePage, assets: URL, scope: RecognitionScope = .handwriting) async throws -> String {
         try Task.checkCancellation()
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
         return try await withTaskCancellationHandler {
-            let cg = try image(page: page, assets: assets)
+            let cg = try image(page: page, assets: assets, scope: scope)
             try Task.checkCancellation()
             try VNImageRequestHandler(cgImage: cg, options: [:]).perform([request])
             try Task.checkCancellation()

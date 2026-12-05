@@ -160,6 +160,7 @@ import UIKit.UIGestureRecognizerSubclass
 
     func finishPageLinkRequest() { requestedNotebookDestination = nil }
     @Published var requestedQuickNoteID: UUID?
+    @Published var selectionRecognition: SelectionRecognitionRequest?
     @Published var stickyShelf: StickyShelfState = .closed
     @Published var pageLinkPlacement: PageLinkPlacement?
     @Published var isWriting = false { didSet {
@@ -957,7 +958,7 @@ struct NotebookPageView: View {
                                             }, commitLayer: { [weak store, bookID, pageID, placementID] original, replacement in
                                                 store?.commitSelection(bookID: bookID, pageID: pageID, placementID: placementID,
                                                                       original: original, replacement: replacement) ?? false
-                                            }, session: session) { store.error = $0 }
+                                            }, session: session, documentPageID: pageID) { store.error = $0 }
                         .allowsHitTesting(!session.readOnly && selected.visible && !selected.locked)
                     }
                     if session.stickyShelf.isOpen, placementID == nil, !session.readOnly,

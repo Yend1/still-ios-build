@@ -2,6 +2,28 @@ import UIKit
 import XCTest
 
 @MainActor final class ClosedStickyShelfJourneyTests: XCTestCase {
+    func testToolsCanBeDraggedOffThePaperAndOpenedOnTheShelf() throws {
+        for format in ["portrait", "landscape"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["--focused-closed-sticky-tests", "-AppleLanguages", "(en)"]
+            app.launchEnvironment["STILL_FOCUSED_RUN"] = UUID().uuidString
+            app.launchEnvironment["STILL_FOCUSED_COVER_FORMAT"] = format
+            app.launch()
+            let tools = app.buttons["Show tools"]
+            let shelf = app.descendants(matching: .any)["closed-sticky-recents"].firstMatch
+            XCTAssertTrue(tools.waitForExistence(timeout: 15))
+            XCTAssertTrue(shelf.waitForExistence(timeout: 10))
+            let target = shelf.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.46))
+            tools.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.25, thenDragTo: target)
+            let frame = tools.frame
+            XCTAssertTrue(shelf.frame.contains(CGPoint(x: frame.midX, y: frame.midY)), "\(format): \(frame) vs \(shelf.frame)")
+            tools.tap()
+            XCTAssertTrue(app.buttons["editor-pens"].waitForExistence(timeout: 8))
+            app.terminate()
+        }
+    }
+
     func testPullingDownFilesTheWritingNoteAndTappingItsThumbnailReopensIt() throws {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait

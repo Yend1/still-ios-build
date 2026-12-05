@@ -67,7 +67,8 @@ enum NotebookToolbarTool: Equatable {
     @AppStorage("still.notebookEraserMode") private var eraserMode = NotebookEraserMode.standard
     @AppStorage("still.toolButtonX") private var toolButtonX = 0.0
     @AppStorage("still.toolButtonY") private var toolButtonY = 0.0
-    @State private var toolDragStart: CGPoint?
+    @Environment(\.stickyDeskSize) private var stickyDeskSize
+    @GestureState private var toolDrag = CGSize.zero
     @State private var index = 0
     @State private var spreadNavigation = SpreadNavigation()
     @State private var foldIntent = NotebookFoldIntent()
@@ -145,92 +146,27 @@ enum NotebookToolbarTool: Equatable {
 
     private var editor: some View {
         GeometryReader { geo in
-            let travelX = max(1, geo.size.width - 68)
-            let travelY = max(1, geo.size.height - 68)
-            let buttonX = 34 + min(1, max(0, toolButtonX)) * travelX
-            let buttonY = 34 + min(1, max(0, toolButtonY)) * travelY
-            let paletteWidth = min(440, max(1, geo.size.width - 24))
-            let paletteHeight = CGFloat(toolRowHeight + 60)
-            let paletteX = max(12, min(buttonX - 22, geo.size.width - paletteWidth - 12))
-            let paletteY = buttonY < geo.size.height / 2
-                ? min(buttonY + 30, max(12, geo.size.height - paletteHeight - 12))
-                : max(12, buttonY - paletteHeight - 30)
-            let toggleFrame = CGRect(x: buttonX - 24, y: buttonY - 24, width: 48, height: 48)
-            let paletteFrame = CGRect(x: paletteX, y: paletteY, width: paletteWidth, height: paletteHeight)
+            let desk = stickySlot == nil ? nil : stickyDeskSize
+            let size = desk ?? geo.size
+            let layout = EditorToolsLayout(size: size, x: toolButtonX, y: toolButtonY,
+                                           drag: toolDrag, paletteHeight: toolRowHeight + 60)
+            let paperOrigin = desk == nil ? CGPoint.zero : geo.frame(in: .named("sticky-desk")).origin
+            let controls = (toolsHidden ? [layout.toggle] : [layout.toggle, layout.palette]).map {
+                $0.offsetBy(dx: -paperOrigin.x, dy: -paperOrigin.y)
+            }
             ZStack(alignment: .topLeading) {
                 CurlBook(store: store, session: session, bookID: bookID, index: $index, animated: store.library.preferences.pageCurl && !reduceMotion,
                          spread: stickySlot == nil && spreadNavigation.isSpread,
                          spreadAnchor: book?.pages.firstIndex(where: { $0.id == spreadNavigation.anchor }) ?? index,
                          divisions: divisionFrames(geo), addPartner: addSpreadPartner, turnPage: turn, stickyPeel: stickyPeel,
                          stickyInputEnabled: automaticCaptureAllowed && !navigationBusy && toolPalette == nil,
-                         stickyControlFrames: toolsHidden ? [toggleFrame] : [toggleFrame, paletteFrame],
+                         stickyControlFrames: controls,
                          stickyToolbarVisible: !toolsHidden)
                     .ignoresSafeArea(.container, edges: stickySlot == nil ? .all : [])
                     .allowsHitTesting(!recognizing)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 PaperDisplayOverlay().ignoresSafeArea(.container)
-                if toolPalette != nil {
-                    Color.black.opacity(0.12).ignoresSafeArea().onTapGesture { toolPalette = nil }
-                        .accessibilityHidden(true)
-                }
-                if !toolsHidden {
-                    editorToolbar(width: paletteWidth)
-                    .offset(x: paletteX, y: paletteY)
-                    .disabled(session.isWriting || session.isTurning || recognizing)
-                }
-                Button { toolPalette = nil; toolsHidden.toggle() } label: {
-                    Image(systemName: toolsHidden ? "pencil.tip" : "xmark").frame(width: 44, height: 44).background(.regularMaterial, in: Circle())
-                }
-                .accessibilityLabel(toolsHidden ? "Show tools" : "Hide tools")
-                .accessibilityValue(session.inputAccessibilityValue)
-                .accessibilityHint("Drag to move the tools button")
-                .position(x: buttonX, y: buttonY)
-                .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { value in
-                    if toolDragStart == nil { toolDragStart = CGPoint(x: toolButtonX, y: toolButtonY) }
-                    if let start = toolDragStart {
-                        toolButtonX = min(1, max(0, start.x + value.translation.width / travelX))
-                        toolButtonY = min(1, max(0, start.y + value.translation.height / travelY))
-                    }
-                }.onEnded { _ in toolDragStart = nil })
-                .disabled(session.isWriting || session.isTurning || recognizing)
-                .opacity(session.stickyShelf.isOpen || session.pageLinkPlacement != nil ? 0 : 1)
-                .allowsHitTesting(!session.stickyShelf.isOpen && session.pageLinkPlacement == nil)
-                .accessibilityHidden(session.stickyShelf.isOpen || session.pageLinkPlacement != nil)
-                if toolPalette == .pens {
-                    let compact = geo.size.height < 440
-                    PenPalette(session: session, compact: compact, close: { toolPalette = nil }) {
-                        toolPalette = nil
-                        panel = .tools
-                    }
-                    .frame(width: min(geo.size.width - 16, compact ? 490 : 306))
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-                    .shadow(radius: 7)
-                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
-                }
-                if toolPalette == .eraser {
-                    VStack(spacing: 0) {
-                        ForEach(NotebookEraserMode.allCases) { mode in
-                            Button {
-                                useEraser(mode)
-                                toolPalette = nil
-                            } label: {
-                                HStack {
-                                    Label(mode.title, systemImage: mode.symbol)
-                                    Spacer()
-                                    if mode == eraserMode { Image(systemName: "checkmark") }
-                                }
-                                .padding(.horizontal, 14).frame(minHeight: 46)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain).accessibilityLabel(mode.title)
-                            .accessibilityAddTraits(mode == eraserMode ? .isSelected : [])
-                            .accessibilityIdentifier("eraser-mode-" + mode.rawValue)
-                        }
-                    }
-                    .frame(width: min(228, geo.size.width - 16))
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)).shadow(radius: 7)
-                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
-                }
+                if desk == nil { floatingTools(size: size, layout: layout) }
                 if session.stickyShelf.isOpen {
                     StickyShelf(store: store, session: session)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -256,6 +192,8 @@ enum NotebookToolbarTool: Equatable {
                         .allowsHitTesting(false)
                 }
             }
+            .preference(key: StickyDeskToolsKey.self,
+                        value: desk == nil ? nil : AnyView(floatingTools(size: size, layout: layout)))
         }
         .background(Palette.paper).foregroundStyle(Palette.ink)
         .overlay(alignment: .bottomLeading) {
@@ -283,6 +221,11 @@ enum NotebookToolbarTool: Equatable {
         }
         .onChange(of: session.stickyShelf) { _, shelf in
             if !shelf.isOpen { applyCaptureTransition(); applyPendingSpread() }
+        }
+        .onChange(of: session.selectionRecognition?.id) { _, _ in
+            guard let request = session.selectionRecognition else { return }
+            session.selectionRecognition = nil
+            recognize(request)
         }
         .onChange(of: session.tool) { _, pen in
             if stickySlot == nil && pen.isWritingPen { lastWritingPen = pen.rawValue }
@@ -411,7 +354,7 @@ enum NotebookToolbarTool: Equatable {
             }
         case .conversion:
             VStack(alignment: .leading, spacing: 18) {
-                Text("Your words, ready to keep.").font(.system(size: 28, design: .serif))
+                Text("Review text").font(.system(size: 28, design: .serif))
                 if let source = conversion?.pageID, let position = book?.pages.firstIndex(where: { $0.id == source }) {
                     Text("FROM PAGE \(position + 1)").font(.caption.monospaced()).foregroundStyle(Palette.muted)
                 }
@@ -695,6 +638,74 @@ enum NotebookToolbarTool: Equatable {
         }
     }
 
+    private func floatingTools(size: CGSize, layout: EditorToolsLayout) -> some View {
+        ZStack(alignment: .topLeading) {
+            if toolPalette != nil {
+                Color.black.opacity(0.12).ignoresSafeArea().onTapGesture { toolPalette = nil }
+                    .accessibilityHidden(true)
+            }
+            if !toolsHidden {
+                editorToolbar(width: layout.palette.width)
+                .offset(x: layout.palette.minX, y: layout.palette.minY)
+                .disabled(session.isWriting || session.isTurning || recognizing)
+            }
+            Button { toolPalette = nil; toolsHidden.toggle() } label: {
+                Image(systemName: toolsHidden ? "pencil.tip" : "xmark").frame(width: 44, height: 44).background(.regularMaterial, in: Circle())
+            }
+            .accessibilityLabel(toolsHidden ? "Show tools" : "Hide tools")
+            .accessibilityValue(session.inputAccessibilityValue)
+            .accessibilityHint("Drag to move the tools button")
+            .highPriorityGesture(DragGesture(minimumDistance: 8, coordinateSpace: .global)
+                .updating($toolDrag) { value, drag, _ in drag = value.translation }
+                .onEnded { value in
+                    toolButtonX = min(1, max(0, toolButtonX + value.translation.width / layout.travel.width))
+                    toolButtonY = min(1, max(0, toolButtonY + value.translation.height / layout.travel.height))
+                })
+            .position(x: layout.button.x, y: layout.button.y)
+            .disabled(session.isWriting || session.isTurning || recognizing)
+            .opacity(session.stickyShelf.isOpen || session.pageLinkPlacement != nil ? 0 : 1)
+            .allowsHitTesting(!session.stickyShelf.isOpen && session.pageLinkPlacement == nil)
+            .accessibilityHidden(session.stickyShelf.isOpen || session.pageLinkPlacement != nil)
+            if toolPalette == .pens {
+                let compact = size.height < 440
+                PenPalette(session: session, compact: compact, close: { toolPalette = nil }) {
+                    toolPalette = nil
+                    panel = .tools
+                }
+                .frame(width: min(size.width - 16, compact ? 490 : 306))
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                .shadow(radius: 7)
+                .position(x: size.width / 2, y: size.height / 2)
+            }
+            if toolPalette == .eraser {
+                VStack(spacing: 0) {
+                    ForEach(NotebookEraserMode.allCases) { mode in
+                        Button {
+                            useEraser(mode)
+                            toolPalette = nil
+                        } label: {
+                            HStack {
+                                Label(mode.title, systemImage: mode.symbol)
+                                Spacer()
+                                if mode == eraserMode { Image(systemName: "checkmark") }
+                            }
+                            .padding(.horizontal, 14).frame(minHeight: 46)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).accessibilityLabel(mode.title)
+                        .accessibilityAddTraits(mode == eraserMode ? .isSelected : [])
+                        .accessibilityIdentifier("eraser-mode-" + mode.rawValue)
+                    }
+                }
+                .frame(width: min(228, size.width - 16))
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)).shadow(radius: 7)
+                .position(x: size.width / 2, y: size.height / 2)
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .foregroundStyle(Palette.ink)
+    }
+
     private func editorToolbar(width: CGFloat) -> some View {
         VStack(spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
@@ -778,7 +789,7 @@ enum NotebookToolbarTool: Equatable {
                 Button("Edit typed notes", systemImage: "textformat") { panel = .text }.disabled(session.readOnly)
                 Button("Layers", systemImage: "square.3.layers.3d") { panel = .layers }
                 Button("Paper templates", systemImage: "doc.text") { panel = .paper }.disabled(session.readOnly)
-                Button("Convert handwriting", systemImage: "text.viewfinder") { recognize() }.disabled(recognizing)
+                Button("Convert page to text", systemImage: "text.viewfinder") { recognize() }.disabled(recognizing)
                 Button(page?.bookmarked == true ? "Remove bookmark" : "Bookmark page", systemImage: "bookmark") {
                     if let p = page { store.editPage(bookID, p.id) { $0.bookmarked.toggle() } }
                 }.accessibilityLabel("Bookmark page")
@@ -935,19 +946,21 @@ enum NotebookToolbarTool: Equatable {
         index = book?.lastPage ?? 0
         session.layerID = nil; session.activePageID = page?.id
     }
-    private func recognize() {
-        guard !recognizing, let p = page else { return }
-        guard p.layers.contains(where: { $0.visible && $0.opacity > 0 && !$0.isEmpty }) else { store.error = "Write something on a visible ink layer first."; return }
-        let revision = p.inkRevision
+    private func recognize(_ selection: SelectionRecognitionRequest? = nil) {
+        guard !recognizing, let target = selection.flatMap({ request in book?.pages.first { $0.id == request.pageID } }) ?? page else { return }
+        if let selection, target.id != selection.pageID { return }
+        let revision = target.inkRevision
+        let source = selection?.source ?? target
+        let scope = selection.map { RecognitionScope.area($0.polygon) } ?? .visiblePage
         let requestID = UUID(); recognitionID = requestID; recognizing = true
         recognitionTask = Task {
             defer { if recognitionID == requestID { recognizing = false; recognitionID = nil; recognitionTask = nil } }
             do {
-                let text = try await store.handwritingRecognition.text(page: p, assets: store.assets)
+                let text = try await store.handwritingRecognition.text(page: source, assets: store.assets, scope: scope)
                 guard !Task.isCancelled, recognitionID == requestID else { return }
-                guard store.applyRecognition(text, bookID: bookID, pageID: p.id, revision: revision) else { throw HandwritingConversionError.changedInk }
-                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { store.error = "No readable handwriting was found. Try clearer writing or another page."; return }
-                conversion = HandwritingDraft(pageID: p.id, inkRevision: revision, text: text); copiedConversion = false
+                guard store.notebook(bookID)?.pages.first(where: { $0.id == target.id })?.inkRevision == revision else { throw HandwritingConversionError.changedInk }
+                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { store.error = "No readable text was found."; return }
+                conversion = HandwritingDraft(pageID: target.id, inkRevision: revision, text: text); copiedConversion = false
                 panel = .conversion
             } catch { if !Task.isCancelled && recognitionID == requestID { store.error = error.localizedDescription } }
         }

@@ -1,4 +1,16 @@
+import CoreGraphics
 import Foundation
+
+enum RecognitionScope {
+    case handwriting, visiblePage, area([CGPoint])
+}
+
+struct SelectionRecognitionRequest: Identifiable {
+    let id = UUID()
+    let pageID: UUID
+    let source: NotePage
+    let polygon: [CGPoint]
+}
 
 struct HandwritingDraft {
     var pageID: UUID

@@ -33,6 +33,20 @@ import XCTest
         waitForHittable(app.buttons["New notebook"], in: app)
     }
 
+    func testOpenStickyDeskToolsCanMoveToPaperOptions() {
+        let app = launch(posture: "flat")
+        tapButton("library-sticky-pad", in: app)
+        let tools = app.buttons["Show tools"]
+        let wide = app.buttons["sticky-pad-wide"]
+        waitForHittable(tools, in: app)
+        waitForHittable(wide, in: app)
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        tools.coordinate(withNormalizedOffset: center).press(forDuration: 0.25, thenDragTo: wide.coordinate(withNormalizedOffset: center))
+        XCTAssertTrue(wide.frame.contains(CGPoint(x: tools.frame.midX, y: tools.frame.midY)))
+        tools.tap()
+        waitForHittable(app.buttons["editor-pens"], in: app)
+    }
+
     func testQuickActionsAndSavedStickyNoteOpenPaperDesk() {
         let app = launch(posture: "flat")
         tapButton("Import and quick actions", in: app)

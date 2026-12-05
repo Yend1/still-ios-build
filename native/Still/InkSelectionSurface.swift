@@ -12,6 +12,7 @@ struct InkSelectionSurface: UIViewRepresentable {
     let currentPage: () -> NotePage?
     let commitLayer: (InkLayer, InkLayer) -> Bool
     @ObservedObject var session: WritingSession
+    var documentPageID: UUID? = nil
     let onError: (String) -> Void
 
     func resolved() -> Self? {
@@ -95,6 +96,8 @@ struct InkSelectionSurface: UIViewRepresentable {
     private let cutButton = UIButton(type: .system)
     private let copyButton = UIButton(type: .system)
     private let mirrorButton = UIButton(type: .system)
+    private let convertButton = UIButton(type: .system)
+    private var recognitionPolygon: [CGPoint] = []
     private let pasteButton = UIButton(type: .system)
 
     private enum Gesture {
@@ -129,6 +132,7 @@ struct InkSelectionSurface: UIViewRepresentable {
         configureButton(cutButton, symbol: "scissors", title: "Cut", action: #selector(cutInk))
         configureButton(copyButton, symbol: "doc.on.doc", title: "Copy", action: #selector(copyInk))
         configureButton(mirrorButton, symbol: "arrow.left.and.right", title: "Mirror", action: #selector(mirror))
+        configureButton(convertButton, symbol: "text.viewfinder", title: "Convert selection to text", action: #selector(convertSelection))
         configureButton(pasteButton, symbol: "document.on.clipboard", title: "Paste", action: #selector(pasteInk))
         addSubview(options)
         options.isHidden = true
@@ -209,6 +213,11 @@ struct InkSelectionSurface: UIViewRepresentable {
         context.setStrokeColor(tint.cgColor)
         context.setLineWidth(2.5)
         guard !selection.isNull else { return }
+        if indices.isEmpty, !recognitionPolygon.isEmpty {
+            context.addPath(InkRegion.path(recognitionPolygon))
+            context.strokePath()
+            return
+        }
         context.saveGState()
         context.concatenate(preview)
         context.setFillColor(tint.withAlphaComponent(0.07).cgColor)
@@ -235,7 +244,7 @@ struct InkSelectionSurface: UIViewRepresentable {
         outlineInk.frame = bounds
         options.isHidden = pencil != nil || selection.isNull || !isUserInteractionEnabled
         guard !options.isHidden else { return }
-        let width = min(bounds.width - 8, 280)
+        let width = min(bounds.width - 8, CGFloat(options.arrangedSubviews.filter { !$0.isHidden }.count) * 88)
         let height: CGFloat = 68
         let x = max(4, min(selection.midX - width/2, bounds.width - width - 4))
         let below = selection.maxY + 16
@@ -351,6 +360,7 @@ struct InkSelectionSurface: UIViewRepresentable {
                     pasteAnchor = last
                     selection = CGRect(x: last.x, y: last.y, width: 1, height: 1)
                     pasteButton.isHidden = false
+                    convertButton.isHidden = true
                     cutButton.isHidden = true; copyButton.isHidden = true; mirrorButton.isHidden = true
                 }
                 return
@@ -378,11 +388,17 @@ struct InkSelectionSurface: UIViewRepresentable {
                 catch { input.onError("This erase area could not be saved.") }
             } else {
                 indices = hits
-                updateBounds(for: target)
+                recognitionPolygon = points
+                if hits.isEmpty {
+                    selection = area.boundingBoxOfPath
+                    for item in options.arrangedSubviews { item.isHidden = item !== convertButton }
+                } else {
+                    updateBounds(for: target)
+                }
             }
         } else if preview != .identity {
             let changed = input.layer.transforming(indices, by: preview, widthScale: widthScale)
-            apply(changed, name: "Transform selection")
+            if apply(changed, name: "Transform selection") { recognitionPolygon = recognitionPolygon.map { $0.applying(preview) } }
         }
     }
 
@@ -413,6 +429,7 @@ struct InkSelectionSurface: UIViewRepresentable {
 
     private func clearSelection() {
         indices = []
+        recognitionPolygon = []
         selection = .null
         pasteAnchor = nil
         setNeedsLayout()
@@ -428,6 +445,7 @@ struct InkSelectionSurface: UIViewRepresentable {
         selection = ink.isNull ? .null : ink.insetBy(dx: -10, dy: -10)
         cutButton.isHidden = false; copyButton.isHidden = false; mirrorButton.isHidden = false
         pasteButton.isHidden = true
+        convertButton.isHidden = false
         setNeedsLayout()
         setNeedsDisplay()
     }
@@ -469,7 +487,17 @@ struct InkSelectionSurface: UIViewRepresentable {
     @objc private func mirror() {
         guard let input, !indices.isEmpty else { return }
         let reflected = around(selectionCenter, CGAffineTransform(scaleX: -1, y: 1))
-        apply(input.layer.transforming(indices, by: reflected), name: "Mirror ink")
+        if apply(input.layer.transforming(indices, by: reflected), name: "Mirror ink") {
+            recognitionPolygon = recognitionPolygon.map { $0.applying(reflected) }
+        }
+    }
+
+    @objc func convertSelection() {
+        guard let input, let latest = input.resolved(), latest.layer == input.layer, !selection.isNull,
+              !input.session.areaErasing, claim() else { return }
+        let polygon = recognitionPolygon.isEmpty ? corners : recognitionPolygon
+        input.session.selectionRecognition = SelectionRecognitionRequest(pageID: input.documentPageID ?? input.pageID,
+                                                                         source: latest.page, polygon: polygon)
     }
 
     @objc func pasteInk() {

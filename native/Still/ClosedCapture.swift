@@ -143,6 +143,45 @@ struct StickyEditorBusyKey: PreferenceKey {
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = nextValue() || value }
 }
 
+struct EditorToolsLayout {
+    let travel: CGSize
+    let button: CGPoint
+    let palette: CGRect
+    var toggle: CGRect { CGRect(x: button.x - 24, y: button.y - 24, width: 48, height: 48) }
+
+    init(size: CGSize, x: CGFloat, y: CGFloat, drag: CGSize, paletteHeight: CGFloat) {
+        let inset: CGFloat = 24
+        let travel = CGSize(width: max(1, size.width - 2 * inset), height: max(1, size.height - 2 * inset))
+        self.travel = travel
+        let point = CGPoint(x: inset + min(travel.width, max(0, x * travel.width + drag.width)),
+                            y: inset + min(travel.height, max(0, y * travel.height + drag.height)))
+        button = point
+        let width = min(440, max(1, size.width - 24))
+        let y = point.y < size.height / 2 ? point.y + 30 : point.y - paletteHeight - 30
+        palette = CGRect(x: max(12, min(point.x - 22, size.width - width - 12)),
+                         y: max(12, min(y, size.height - paletteHeight - 12)), width: width, height: paletteHeight)
+    }
+}
+
+private struct StickyDeskSizeKey: EnvironmentKey {
+    static var defaultValue: CGSize? { nil }
+}
+
+extension EnvironmentValues {
+    var stickyDeskSize: CGSize? {
+        get { self[StickyDeskSizeKey.self] }
+        set { self[StickyDeskSizeKey.self] = newValue }
+    }
+}
+
+// The editor owns these controls. Display them above the desk, outside the paper's clip and peel.
+struct StickyDeskToolsKey: PreferenceKey {
+    static var defaultValue: AnyView? { nil }
+    static func reduce(value: inout AnyView?, nextValue: () -> AnyView?) {
+        if let tools = nextValue() { value = tools }
+    }
+}
+
 struct ClosedStickyStack: View {
     @ObservedObject var store: NotebookStore
     var returnsOnUnfold = true
@@ -161,11 +200,17 @@ struct ClosedStickyStack: View {
     var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
-            if !returnsOnUnfold && (livePosture ?? initialPosture) != .closed {
-                openDesk(size: size)
-            } else {
-                coverDesk(size: size)
+            Group {
+                if !returnsOnUnfold && (livePosture ?? initialPosture) != .closed {
+                    openDesk(size: size)
+                } else {
+                    coverDesk(size: size)
+                }
             }
+            .frame(width: size.width, height: size.height)
+            .environment(\.stickyDeskSize, size)
+            .coordinateSpace(name: "sticky-desk")
+            .overlayPreferenceValue(StickyDeskToolsKey.self) { tools in tools }
         }
         .ignoresSafeArea(.container, edges: .horizontal)
         .background(Color(hex: "#EAE5DD").ignoresSafeArea())
