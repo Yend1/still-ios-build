@@ -195,6 +195,15 @@ import XCTest
         start.tap()
         start.press(forDuration: 0.15, thenDragTo: start.withOffset(CGVector(dx: 32, dy: 42)))
         XCTAssertGreaterThan(item.frame.midY, initial.midY + 25)
+        let moved = item.frame
+        let edge = item.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+        edge.press(forDuration: 0.15, thenDragTo: edge.withOffset(CGVector(dx: 24, dy: 8)))
+        XCTAssertGreaterThan(item.frame.width, moved.width + 16)
+        let scaled = item.frame
+        let knob = item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -22))
+        let right = item.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: 14, dy: 0))
+        knob.press(forDuration: 0.15, thenDragTo: right)
+        XCTAssertGreaterThan(item.frame.height, scaled.height + 16)
         item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
         let editor = app.textViews["Text on page"]
         XCTAssertTrue(editor.waitForExistence(timeout: 8))
