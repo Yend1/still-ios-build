@@ -50,9 +50,8 @@ enum NotebookToolbarTool: Equatable {
     @State private var toolsHidden = true
     @State private var toolPalette: NotebookToolbarTool?
     @AppStorage("still.lastWritingPen") private var lastWritingPen = InkTool.pen.rawValue
-    @State private var coverPen: InkTool?
     private var rememberedPen: InkTool {
-        if stickySlot != nil, let coverPen { return coverPen }
+        if stickySlot != nil, let pen = store.library.preferences.stickyTools?.writingInk?.pen { return pen }
         if let pen = store.library.preferences.lastNotebookPen?.pen { return pen }
         return InkTool(rawValue: lastWritingPen).flatMap { $0.isWritingPen ? $0 : nil } ?? .pen
     }
@@ -114,6 +113,10 @@ enum NotebookToolbarTool: Equatable {
         self.followLink = followLink
         self.returnFromLink = returnFromLink
         self.stickySlot = stickySlot
+        if stickySlot != nil {
+            let legacy = UserDefaults.standard.string(forKey: "still.lastWritingPen") ?? ""
+            _session = StateObject(wrappedValue: WritingSession(stickyPad: store, fallback: InkTool(rawValue: legacy) ?? .pen))
+        }
         self.stickyPeel = stickyPeel
         self.closeToLibrary = closeToLibrary
         let book = store.notebook(bookID)
@@ -282,15 +285,16 @@ enum NotebookToolbarTool: Equatable {
             if !shelf.isOpen { applyCaptureTransition(); applyPendingSpread() }
         }
         .onChange(of: session.tool) { _, pen in
-            if pen.isWritingPen {
-                if stickySlot != nil { coverPen = pen }
-                else { lastWritingPen = pen.rawValue }
-            }
+            if stickySlot == nil && pen.isWritingPen { lastWritingPen = pen.rawValue }
         }
         .onAppear {
-            session.connectToolSettings(store, cover: stickySlot != nil)
             if !initialized {
-                session.restoreNotebookPen(fallback: rememberedPen)
+                if stickySlot == nil {
+                    session.connectToolSettings(store)
+                    session.restoreTool(fallback: rememberedPen)
+                } else if session.tool == .eraser {
+                    session.areaErasing = eraserMode == .area
+                }
                 session.readOnly = startInReadingMode
                 store.recordNotebookOpened(bookID)
                 initialized = true

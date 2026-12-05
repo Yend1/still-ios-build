@@ -25,7 +25,25 @@ extension InkTool {
     var isWritingPen: Bool { !isShape && self != .eraser && self != .lasso }
 }
 
+struct StickyToolSelection: Codable, Equatable {
+    var writingInk: NotebookPenSelection?
+    var auxiliaryTool: String?
+}
+
 extension NotebookStore {
+    func rememberStickyTool(_ tool: InkTool, color: String) {
+        var selection = library.preferences.stickyTools ?? StickyToolSelection()
+        if tool.isWritingPen {
+            selection.writingInk = NotebookPenSelection(tool, color: color)
+            selection.auxiliaryTool = nil
+        } else {
+            selection.auxiliaryTool = tool.rawValue
+        }
+        guard selection != library.preferences.stickyTools else { return }
+        library.preferences.stickyTools = selection
+        scheduleSave()
+    }
+
     func rememberNotebookPen(_ tool: InkTool, color: String) {
         guard tool.isWritingPen else { return }
         let selection = NotebookPenSelection(tool, color: color)

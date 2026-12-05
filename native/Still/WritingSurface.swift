@@ -22,13 +22,13 @@ import UIKit.UIGestureRecognizerSubclass
             else if oldValue != .highlighter && tool == .highlighter { inkColor = color; color = highlightColor }
             applyRememberedWidth()
             applyRememberedDensity()
-            rememberNotebookInk()
+            rememberToolSelection()
         }
     }
     private var inkColor = "#292B27"
     private var highlightColor = "#BEEAFE"
     @Published var color = "#292B27" {
-        didSet { if color != oldValue { rememberNotebookInk() } }
+        didSet { if color != oldValue { rememberToolSelection() } }
     }
     @Published var areaErasing = false
     @Published private var currentWidth: Double = InkTool.pen.widthSetting(for: .medium)
@@ -38,7 +38,7 @@ import UIKit.UIGestureRecognizerSubclass
     private var rememberedDensities: [String: Double] = [:]
     private weak var toolSettingsStore: NotebookStore?
     private var isCover = false
-    private var tracksNotebookPen = false
+    private var tracksToolSelection = false
     @Published private(set) var coverWidthPreset: ToolSizePreset = .thick
     var width: Double {
         get { currentWidth }
@@ -78,16 +78,31 @@ import UIKit.UIGestureRecognizerSubclass
         refreshToolSettings(store.library.preferences.toolWidths)
         refreshDensitySettings(store.library.preferences.toolDensities)
     }
-    func restoreNotebookPen(fallback: InkTool) {
-        tracksNotebookPen = false
-        let saved = toolSettingsStore?.library.preferences.lastNotebookPen
-        tool = saved?.pen ?? (fallback.isWritingPen ? fallback : .pen)
-        if saved?.pen == tool, let color = saved?.usableColor { self.color = color }
-        tracksNotebookPen = !isCover
+    init() {}
+
+    convenience init(stickyPad store: NotebookStore, fallback: InkTool) {
+        self.init()
+        connectToolSettings(store, cover: true)
+        restoreTool(fallback: fallback)
     }
 
-    private func rememberNotebookInk() {
-        if tracksNotebookPen { toolSettingsStore?.rememberNotebookPen(tool, color: color) }
+    func restoreTool(fallback: InkTool) {
+        tracksToolSelection = false
+        let preferences = toolSettingsStore?.library.preferences
+        let sticky = isCover ? preferences?.stickyTools : nil
+        let saved = sticky?.writingInk.flatMap { $0.pen == nil ? nil : $0 } ?? preferences?.lastNotebookPen
+        tool = saved?.pen ?? (fallback.isWritingPen ? fallback : .pen)
+        if saved?.pen == tool, let color = saved?.usableColor { self.color = color }
+        if let name = sticky?.auxiliaryTool, let auxiliary = InkTool(rawValue: name), !auxiliary.isWritingPen {
+            tool = auxiliary
+        }
+        tracksToolSelection = true
+    }
+
+    private func rememberToolSelection() {
+        guard tracksToolSelection else { return }
+        if isCover { toolSettingsStore?.rememberStickyTool(tool, color: color) }
+        else { toolSettingsStore?.rememberNotebookPen(tool, color: color) }
     }
 
     func chooseCoverWidth(_ preset: ToolSizePreset) {

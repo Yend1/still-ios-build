@@ -24,14 +24,17 @@ import XCTest
         XCTAssertEqual(card.value as? String, "Groceries")
         assertPortrait(app, in: app.frame)
 
+        selectFountainPen(app)
         dragWritingCard(app, card: card, motion: .tear)
         waitForHittable(archived, in: app)
         XCTAssertNotEqual(card.value as? String, "Groceries")
+        verifyFountainPen(app)
         archived.tap()
         let opened = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             card.exists && card.value as? String == "Groceries" && !archived.exists
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [opened], timeout: 10), .completed, app.debugDescription)
+        verifyFountainPen(app)
         assertPortrait(app, in: app.frame)
         let fullPortrait = XCUIScreen.main.screenshot()
         let portraitRatio = fullPortrait.image.size.width / fullPortrait.image.size.height
@@ -198,6 +201,7 @@ import XCTest
         let pen = revealPen(app)
         XCTAssertTrue(pen.isSelected)
         XCTAssertEqual(pen.value as? String, "Fountain pen")
+        XCTAssertEqual(app.buttons["cover-pen-thickness"].value as? String, "Thick")
         tapButton("Hide tools", in: app)
     }
 

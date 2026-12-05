@@ -1,18 +1,18 @@
 name: Build and test Still
-run-name: Still Build 42
+run-name: Still Build 43
 on:
   workflow_dispatch:
     inputs:
       task:
         description: Build the installer, run the simulator checks, or do both
         type: choice
-        options: [both, library-update, library-tests, desk-tests, installer, launch-update, tests, reader-tests, ink-update, ink-tests, shred-update, shred-tests, cover-update, cover-tests, navigation-tests, performance-update, performance-tests, cover-ink-update, cover-ink-tests]
+        options: [both, library-update, library-tests, desk-tests, installer, launch-update, tests, reader-tests, ink-update, ink-tests, shred-update, shred-tests, cover-update, cover-tests, cover-pen-update, navigation-tests, performance-update, performance-tests, cover-ink-update, cover-ink-tests]
         default: both
 permissions:
   contents: read
 jobs:
   installer:
-    if: inputs.task == 'both' || inputs.task == 'library-update' || inputs.task == 'installer' || inputs.task == 'launch-update' || inputs.task == 'ink-update' || inputs.task == 'shred-update' || inputs.task == 'cover-update' || inputs.task == 'performance-update' || inputs.task == 'cover-ink-update'
+    if: inputs.task == 'both' || inputs.task == 'library-update' || inputs.task == 'installer' || inputs.task == 'launch-update' || inputs.task == 'ink-update' || inputs.task == 'shred-update' || inputs.task == 'cover-update' || inputs.task == 'cover-pen-update' || inputs.task == 'performance-update' || inputs.task == 'cover-ink-update'
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
@@ -31,13 +31,13 @@ jobs:
         run: |
           bash scripts/build-ios-device.sh
           mkdir -p dist
-          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-42-unsigned.ipa
+          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-43-unsigned.ipa
           cp native/build/device.*/device-build.json dist/
-          unzip -tq dist/Still-Build-42-unsigned.ipa
-          cd dist && shasum -a 256 Still-Build-42-unsigned.ipa > SHA256SUMS.txt
+          unzip -tq dist/Still-Build-43-unsigned.ipa
+          cd dist && shasum -a 256 Still-Build-43-unsigned.ipa > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Still-Build-42
+          name: Still-Build-43
           path: dist/
           if-no-files-found: error
           retention-days: 3
@@ -112,6 +112,10 @@ jobs:
           elif [[ "${{ inputs.task }}" == cover-ink-* ]]; then
             test_args+=(-only-testing:StillFocusedTests/RecentClosedNotesTests
                        -only-testing:StillFocusedTests/LibraryCoverThumbnailTests
+                       -only-testing:StillFocusedUITests/ClosedStickyShelfJourneyTests/testPullingDownFilesTheWritingNoteAndTappingItsThumbnailReopensIt)
+          elif [[ "${{ inputs.task }}" == cover-pen-update ]]; then
+            test_args+=(-only-testing:StillFocusedTests/CoverPenSettingsTests
+                       -only-testing:StillFocusedUITests/ClosedCoverPenJourneyTests
                        -only-testing:StillFocusedUITests/ClosedStickyShelfJourneyTests/testPullingDownFilesTheWritingNoteAndTappingItsThumbnailReopensIt)
           elif [[ "${{ inputs.task }}" == cover-* ]]; then
             test_args+=(-only-testing:StillFocusedTests/RecentClosedNotesTests -only-testing:StillFocusedUITests/ClosedStickyShelfJourneyTests
