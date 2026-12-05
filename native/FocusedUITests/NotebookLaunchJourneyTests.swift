@@ -71,7 +71,7 @@ import XCTest
 
     func testTapBackupInFilesRestoresToLibrary() {
         let app = launch(posture: "flat", backupPicker: true, seedFiles: true)
-        tapButton("Save", in: app)
+        tapFilesElement(app.buttons["DOCPicker.actionButton"].firstMatch, in: app)
         tapButton("Import and quick actions", in: app)
         tapButton("Restore notebook backup", in: app)
         tapButton("Browse Files", in: app)
@@ -99,9 +99,19 @@ import XCTest
             if local.exists && local.isHittable { local.tap() }
         }
         XCTAssertTrue(file.waitForExistence(timeout: 20), app.debugDescription)
-        file.tap()
+        tapFilesElement(file, in: app)
         let open = app.buttons["Open"].firstMatch
         if open.exists && open.isHittable { open.tap() }
+    }
+
+    private func tapFilesElement(_ element: XCUIElement, in app: XCUIApplication) {
+        // The Duo's remote Files view exposes screen-space frames even when XCTest
+        // cannot calculate an accessibility hit point for its controls.
+        XCTAssertTrue(element.waitForExistence(timeout: 20), app.debugDescription)
+        let frame = element.frame
+        XCTAssertTrue(app.frame.intersects(frame))
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY)).tap()
     }
 
     func testBookAndBackupCopiedFromFilesImportWithOneTap() {
