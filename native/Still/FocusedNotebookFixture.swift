@@ -53,6 +53,10 @@ enum FocusedNotebookFixture {
                 }
                 if let stroke = mark.stroke() { firstPage.layers[0].setDrawing(PKDrawing(strokes: [stroke])) }
             }
+            if ProcessInfo.processInfo.arguments.contains("--focused-text-block") {
+                firstPage.geometry = .legacy
+                firstPage.layers[0].textBlocks = [PageTextBlock(text: "stressed", fitting: CGRect(x: 270, y: 430, width: 200, height: 52))]
+            }
             let source = Notebook(id: runID, title: "Index", pages: [firstPage, .devicePaper(.ruled)])
             var projectPage = NotePage.devicePaper(.ruled)
             if shredderLibrary { projectPage.text = "Garden plan\nMeasure the beds\nOrder seeds" }

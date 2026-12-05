@@ -142,7 +142,7 @@ final class HighlighterCanvas: UIView {
         if touch == nil && tool == .highlighter && writingBackdrop.containsWholePage {
             writingBackdrop.draw(page: current, in: context) {}
         } else {
-            PageRenderer.draw(page: current, assets: assets, in: context, warm: warm)
+            PageRenderer.draw(page: current.withoutTextBlocks, assets: assets, in: context, warm: warm)
         }
         if tool == .eraser, touch != nil {
             InkRegion.drawEraserCursor(in: context, center: last, radius: eraserRadius)

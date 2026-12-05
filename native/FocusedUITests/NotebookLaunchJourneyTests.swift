@@ -185,7 +185,25 @@ import XCTest
         XCTAssertFalse(app.descendants(matching: .any)["launch-closed-cover"].firstMatch.exists)
     }
 
-    private func launch(posture: String, protectProject: Bool = false, backupPicker: Bool = false, seedFiles: Bool = false) -> XCUIApplication {
+    func testDoubleTapConvertedWordAfterMovingIt() {
+        let app = launch(posture: "flat", textBlock: true)
+        tapButton("Open Index", in: app)
+        let item = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "converted-word-")).firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 15))
+        let initial = item.frame
+        let start = item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.tap()
+        start.press(forDuration: 0.15, thenDragTo: start.withOffset(CGVector(dx: 32, dy: 42)))
+        XCTAssertGreaterThan(item.frame.midY, initial.midY + 25)
+        item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
+        let editor = app.textViews["Text on page"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 8))
+        editor.tap(); editor.typeText(" today")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(item.label.contains("today"))
+    }
+
+    private func launch(posture: String, textBlock: Bool = false, protectProject: Bool = false, backupPicker: Bool = false, seedFiles: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
@@ -198,6 +216,7 @@ import XCTest
                 app.launchEnvironment["STILL_PICKER_TEST_EPUB"] = data.base64EncodedString()
             }
         }
+        if textBlock { app.launchArguments.append("--focused-text-block") }
         if protectProject { app.launchArguments.append("--focused-locked-notebook") }
         app.launchEnvironment["STILL_FOCUSED_RUN"] = UUID().uuidString
         app.launchEnvironment["STILL_FOCUSED_LAUNCH_POSTURE"] = posture

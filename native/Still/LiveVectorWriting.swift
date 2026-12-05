@@ -36,7 +36,7 @@ final class VectorWritingBackdrop {
             }
         }
         if hasUpperText { lower.text = "" }
-        image = PageRenderer.image(page: lower, assets: assets, warm: warm, scale: scale)
+        image = PageRenderer.image(page: lower.withoutTextBlocks, assets: assets, warm: warm, scale: scale)
         if !upperLayers.isEmpty || hasUpperText {
             let needsBackdrop = upperLayers.contains { $0.isHighlighter || $0.fineliners?.contains { $0.darkenOpacity != nil } == true }
             if needsBackdrop {

@@ -13,6 +13,7 @@ struct InkSelectionSurface: UIViewRepresentable {
     let commitLayer: (InkLayer, InkLayer) -> Bool
     @ObservedObject var session: WritingSession
     var documentPageID: UUID? = nil
+    var placementID: UUID? = nil
     let onError: (String) -> Void
 
     func resolved() -> Self? {
@@ -50,7 +51,7 @@ struct InkSelectionSurface: UIViewRepresentable {
 
         var stationary = page
         stationary.layers[layerIndex] = layer.replacingSelection(indices, keepSelected: false)
-        backdrop = PageRenderer.image(page: stationary, assets: assets, warm: warmPaper, scale: pixelsPerPoint)
+        backdrop = PageRenderer.image(page: stationary.withoutTextBlocks, assets: assets, warm: warmPaper, scale: pixelsPerPoint)
         let format = UIGraphicsImageRendererFormat()
         format.scale = InkRasterResolution.scale(for: pageBounds.size, requested: pixelsPerPoint)
         format.opaque = false
@@ -188,7 +189,7 @@ struct InkSelectionSurface: UIViewRepresentable {
 
     private func displayCommitted(_ page: NotePage, input: InkSelectionSurface) {
         committedPage = page
-        committedImage = PageRenderer.image(page: page, assets: input.assets, warm: input.warmPaper, scale: input.pixelsPerPoint)
+        committedImage = PageRenderer.image(page: page.withoutTextBlocks, assets: input.assets, warm: input.warmPaper, scale: input.pixelsPerPoint)
         setNeedsDisplay()
     }
 
@@ -497,7 +498,8 @@ struct InkSelectionSurface: UIViewRepresentable {
               !input.session.areaErasing, claim() else { return }
         let polygon = recognitionPolygon.isEmpty ? corners : recognitionPolygon
         input.session.selectionRecognition = SelectionRecognitionRequest(pageID: input.documentPageID ?? input.pageID,
-                                                                         source: latest.page, polygon: polygon)
+                                                                         source: latest.page, polygon: polygon, layerID: latest.layer.id,
+                                                                         indices: indices, placementID: input.placementID)
     }
 
     @objc func pasteInk() {

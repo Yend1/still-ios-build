@@ -16,6 +16,7 @@ struct InkLayer: Identifiable, Codable, Equatable {
     var fineliners: [ReferenceFineliner.Stroke]? = nil
     // Imported background marks must stay beneath pre-existing typed notes.
     // Optional for compatibility with every previously saved layer.
+    var textBlocks: [PageTextBlock]? = nil
     var belowText: Bool? = nil
     var drawing: PKDrawing { (try? decodedDrawing()) ?? PKDrawing() }
 

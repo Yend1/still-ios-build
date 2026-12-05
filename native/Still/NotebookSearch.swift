@@ -60,7 +60,7 @@ enum NotebookSearch {
         for text in [book.title, book.subtitle, book.folder ?? ""] + book.tags { match(text) }
         for page in book.pages where !pending.isEmpty {
             guard !Task.isCancelled else { return false }
-            for text in [page.text, page.recognizedText, page.sourceText ?? "", page.quickNoteSearchText] + page.tags { match(text) }
+            for text in [page.text, page.positionedText, page.recognizedText, page.sourceText ?? "", page.quickNoteSearchText] + page.tags { match(text) }
         }
         return pending.isEmpty
     }
@@ -71,7 +71,7 @@ enum NotebookSearch {
         for book in books.filter({ $0.deletedAt == nil }).sorted(by: { $0.modifiedAt > $1.modifiedAt }) {
             for (index, page) in book.pages.enumerated() {
                 guard !Task.isCancelled else { return .empty }
-                let candidates = [("Typed notes", page.text), ("Handwriting", page.recognizedText), ("Document text", page.sourceText ?? ""), ("Page tags", page.tags.joined(separator: " ")), ("Placed quick note", page.quickNoteSearchText)]
+                let candidates = [("Typed notes", page.text), ("Converted text", page.positionedText), ("Handwriting", page.recognizedText), ("Document text", page.sourceText ?? ""), ("Page tags", page.tags.joined(separator: " ")), ("Placed quick note", page.quickNoteSearchText)]
                 guard let candidate = candidates.first(where: { includes($0.1, terms) }),
                       let range = candidate.1.range(of: first, options: [.caseInsensitive, .diacriticInsensitive]) else { continue }
                 total += 1

@@ -379,7 +379,7 @@ enum NotebookToolbarTool: Equatable {
                 if let source = conversion?.pageID, let position = book?.pages.firstIndex(where: { $0.id == source }) {
                     Text("FROM PAGE \(position + 1)").font(.caption.monospaced()).foregroundStyle(Palette.muted)
                 }
-                Text("Review the recognition and correct any words. Your original handwriting stays on its page.").font(.subheadline).foregroundStyle(Palette.muted)
+                Text("Review the text before saving.").font(.subheadline).foregroundStyle(Palette.muted)
                 TextEditor(text: Binding(get: { conversion?.text ?? "" }, set: { conversion?.text = $0; copiedConversion = false }))
                     .font(.system(size: 20, design: .serif)).scrollContentBackground(.hidden)
                     .padding(12).background(.white.opacity(0.5), in: RoundedRectangle(cornerRadius: 12)).accessibilityLabel("Recognized handwriting")
@@ -387,8 +387,14 @@ enum NotebookToolbarTool: Equatable {
                     UIPasteboard.general.string = conversion?.text; copiedConversion = true
                 }.disabled(conversion?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
                 if !session.readOnly {
+                    if conversion?.selection?.supportsReplacement == true {
+                        Button("Replace selected handwriting", action: replaceHandwriting)
+                            .buttonStyle(.borderedProminent).tint(Palette.accent)
+                            .disabled(conversion?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                    }
                     Button { keepConversion(.newPage) } label: { Label("Save to new page", systemImage: "doc.badge.plus").frame(maxWidth: .infinity).padding(8) }.buttonStyle(.borderedProminent).tint(Palette.accent).disabled(conversion?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-                    Button("Append to original page") { keepConversion(.append) }.frame(maxWidth: .infinity).disabled(conversion?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                    if conversion?.selection == nil { Button("Append to original page") { keepConversion(.append) }.frame(maxWidth: .infinity).disabled(conversion?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                    }
                 } else { Text("Return to writing mode to keep this text in your notebook.").font(.caption).foregroundStyle(Palette.muted) }
             }.padding(24).background(Palette.paper)
         case .search:
@@ -971,7 +977,7 @@ enum NotebookToolbarTool: Equatable {
         guard !recognizing, let target = selection.flatMap({ request in book?.pages.first { $0.id == request.pageID } }) ?? page else { return }
         if let selection, target.id != selection.pageID { return }
         let revision = target.inkRevision
-        let source = selection?.source ?? target
+        let source = selection?.recognitionPage ?? target
         let scope = selection.map { RecognitionScope.area($0.polygon) } ?? .visiblePage
         let requestID = UUID(); recognitionID = requestID; recognizing = true
         recognitionTask = Task {
@@ -981,12 +987,28 @@ enum NotebookToolbarTool: Equatable {
                 guard !Task.isCancelled, recognitionID == requestID else { return }
                 guard store.notebook(bookID)?.pages.first(where: { $0.id == target.id })?.inkRevision == revision else { throw HandwritingConversionError.changedInk }
                 guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { store.error = "No readable text was found."; return }
-                conversion = HandwritingDraft(pageID: target.id, inkRevision: revision, text: text); copiedConversion = false
+                conversion = HandwritingDraft(pageID: target.id, inkRevision: revision, text: text, selection: selection); copiedConversion = false
                 panel = .conversion
             } catch { if !Task.isCancelled && recognitionID == requestID { store.error = error.localizedDescription } }
         }
     }
     private func cancelRecognition() { recognitionTask?.cancel(); recognitionTask = nil; recognitionID = nil; recognizing = false }
+    private func replaceHandwriting() {
+        guard !session.readOnly, let draft = conversion, let selection = draft.selection,
+              let original = selection.original else { return }
+        do {
+            let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { throw HandwritingConversionError.emptyText }
+            let replacement = try selection.replacement(text: text)
+            guard session.commitInk(pageID: selection.source.id, before: original, after: replacement, save: {
+                [weak store, bookID] old, new in
+                store?.commitSelection(bookID: bookID, pageID: selection.pageID, placementID: selection.placementID,
+                                       original: old, replacement: new) ?? false
+            }) else { throw HandwritingConversionError.changedInk }
+            panel = nil
+            conversion = nil
+        } catch { store.error = error.localizedDescription }
+    }
     private func keepConversion(_ destination: HandwritingDestination) {
         guard !session.readOnly, let conversion, var candidate = book else { return }
         do {

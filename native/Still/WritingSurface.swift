@@ -833,6 +833,8 @@ struct NotebookPageView: View {
     @ObservedObject var displayResolution = PageDisplayResolution()
     @Environment(\.openURL) private var openURL
     @Environment(\.displayScale) private var screenScale
+    @State private var editingBlock: PageTextItem?
+    @State private var editedWords = ""
     var placementID: UUID? = nil
     var measuredPaper: PageGeometry?
     var displayPage: NotePage? {
@@ -843,6 +845,29 @@ struct NotebookPageView: View {
             page.sizing = .device
         }
         return page.displayedPaper
+    }
+    private func blockSurface(_ page: NotePage) -> some View {
+        let items = page.layers.filter { $0.visible && $0.opacity > 0 }.flatMap { layer in
+            (layer.textBlocks ?? []).map { PageTextItem(layerID: layer.id, locked: layer.locked, opacity: layer.opacity, block: $0) }
+        }
+        return PageTextSurface(items: items, editable: !session.readOnly && !session.isTurning && !session.isWriting
+            && !session.stickyShelf.isOpen && session.pageLinkPlacement == nil, claim: { layer in
+                session.claim(pageID: page.id, hostID: hostID, layerID: layer)
+            }, save: saveBlock, edit: { item in editedWords = item.block.text; editingBlock = item })
+    }
+
+    private func saveBlock(_ item: PageTextItem, _ block: PageTextBlock) -> Bool {
+        guard !session.readOnly, block.valid, let owner = store.pageContent(bookID: bookID, pageID: pageID, placementID: placementID),
+              let layer = owner.layers.first(where: { $0.id == item.layerID && $0.visible && !$0.locked }),
+              let index = layer.textBlocks?.firstIndex(of: item.block) else {
+            store.error = "This text or its layer changed. Select it again."
+            return false
+        }
+        var next = layer
+        next.textBlocks?[index] = block
+        return session.commitInk(pageID: owner.id, before: layer, after: next) { [weak store, bookID, pageID, placementID] old, new in
+            store?.commitSelection(bookID: bookID, pageID: pageID, placementID: placementID, original: old, replacement: new) ?? false
+        }
     }
     private func upperInk(_ layer: InkLayer, page: NotePage) -> some View {
         Canvas { context, _ in
@@ -879,7 +904,7 @@ struct NotebookPageView: View {
                 let underlay = mixedPencil ? page.underlay(for: selected) : nil
                 ZStack {
                     if let underlay {
-                        NotebookBackdrop(page: underlay, assets: store.assets, warm: store.library.preferences.warmPaper,
+                        NotebookBackdrop(page: underlay.withoutTextBlocks, assets: store.assets, warm: store.library.preferences.warmPaper,
                                          scale: pixelsPerPoint, ink: true).equatable().allowsHitTesting(false)
                     } else if page.referenceArtwork == nil, page.originalTemplateVisible != false, let pdf = page.pdf {
                         PDFDocumentSurface(reference: pdf, assets: store.assets, reading: session.readOnly).allowsHitTesting(session.readOnly)
@@ -958,8 +983,11 @@ struct NotebookPageView: View {
                                             }, commitLayer: { [weak store, bookID, pageID, placementID] original, replacement in
                                                 store?.commitSelection(bookID: bookID, pageID: pageID, placementID: placementID,
                                                                       original: original, replacement: replacement) ?? false
-                                            }, session: session, documentPageID: pageID) { store.error = $0 }
+                                            }, session: session, documentPageID: pageID, placementID: placementID) { store.error = $0 }
                         .allowsHitTesting(!session.readOnly && selected.visible && !selected.locked)
+                    }
+                    if page.layers.contains(where: { $0.textBlocks?.isEmpty == false }) {
+                        blockSurface(page)
                     }
                     if session.stickyShelf.isOpen, placementID == nil, !session.readOnly,
                        let book = store.notebook(bookID), book.kind != .quickNote,
@@ -1018,6 +1046,22 @@ struct NotebookPageView: View {
             }
         }
         .background(Palette.paper)
+        .sheet(item: $editingBlock) { item in
+            NavigationStack {
+                TextEditor(text: $editedWords).padding().accessibilityLabel("Text on page")
+                    .navigationTitle("Edit text").navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editingBlock = nil } }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") {
+                                var next = item.block
+                                next.edit(editedWords)
+                                if next == item.block || saveBlock(item, next) { editingBlock = nil }
+                            }.disabled(editedWords.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    }
+            }
+        }
         .onAppear { prepareWritingLayer() }
         .onChange(of: session.tool) { _, _ in
             if let page = store.pageContent(bookID: bookID, pageID: pageID, placementID: placementID),

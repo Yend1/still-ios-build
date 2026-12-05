@@ -124,6 +124,14 @@ enum SVGExport {
             pieces.append("</g>")
         }
         if !insertedText { pieces.append(words(page)) }
+        for layer in page.layers where layer.visible && layer.opacity > 0 {
+            for block in layer.textBlocks ?? [] {
+                let t = block.transform
+                let matrix = [t.a,t.b,t.c,t.d,t.tx,t.ty].map(number).joined(separator: " ")
+                let text = typeset(block.text, box: block.localRect, size: block.fontSize)
+                pieces.append("<g transform=\"matrix(\(matrix))\" opacity=\"\(number(layer.opacity))\">\(text)</g>")
+            }
+        }
         pieces.append("</g></svg>")
         // Each nested page needs distinct clipping identifiers.
         let suffix = page.id.uuidString
@@ -211,20 +219,24 @@ enum SVGExport {
             let lines = page.text.components(separatedBy: "\n").enumerated().map { i, text in "<tspan x=\"88\" y=\"\(126 + i * 43)\">\(escape(text))</tspan>" }.joined()
             return "<text font-family=\"\(escape(font.familyName))\" font-size=\"27\" fill=\"#3c4538\" xml:space=\"preserve\">\(lines)</text>"
         }
-        let font = UIFont(name: "Georgia", size: 24) ?? UIFont.systemFont(ofSize: 24)
-        let style = NSMutableParagraphStyle(); style.lineSpacing = 13
-        let attributed = NSAttributedString(string: page.text, attributes: [.font: font, .paragraphStyle: style])
+        return "<g clip-path=\"url(#words)\">\(typeset(page.text, box: page.textRect, size: 24, spacing: 13))</g>"
+    }
+
+    private static func typeset(_ text: String, box: CGRect, size: CGFloat, spacing: CGFloat = 0) -> String {
+        let font = UIFont(name: "Georgia", size: size) ?? UIFont.systemFont(ofSize: size)
+        let style = NSMutableParagraphStyle(); style.lineSpacing = spacing
+        let attributed = NSAttributedString(string: text, attributes: [.font: font, .paragraphStyle: style])
         let setter = CTFramesetterCreateWithAttributedString(attributed as CFAttributedString)
-        let frame = CTFramesetterCreateFrame(setter, CFRange(location: 0, length: 0), CGPath(rect: CGRect(origin: .zero, size: page.textRect.size), transform: nil), nil)
+        let frame = CTFramesetterCreateFrame(setter, CFRange(location: 0, length: 0), CGPath(rect: CGRect(origin: .zero, size: box.size), transform: nil), nil)
         let lines = CTFrameGetLines(frame) as! [CTLine]
         guard !lines.isEmpty else { return "" }
         var origins = [CGPoint](repeating: .zero, count: lines.count)
         CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
         let contents = lines.enumerated().map { i, line -> String in
             let range = CTLineGetStringRange(line)
-            let text = (page.text as NSString).substring(with: NSRange(location: range.location, length: range.length))
-            return "<tspan x=\"\(number(page.textRect.minX + origins[i].x))\" y=\"\(number(page.textRect.maxY - origins[i].y))\">\(escape(text))</tspan>"
+            let lineText = (text as NSString).substring(with: NSRange(location: range.location, length: range.length))
+            return "<tspan x=\"\(number(box.minX + origins[i].x))\" y=\"\(number(box.maxY - origins[i].y))\">\(escape(lineText))</tspan>"
         }.joined()
-        return "<text clip-path=\"url(#words)\" font-family=\"\(escape(font.familyName))\" font-size=\"24\" fill=\"#34382f\" xml:space=\"preserve\">\(contents)</text>"
+        return "<text font-family=\"\(escape(font.familyName))\" font-size=\"\(number(size))\" fill=\"#34382f\" xml:space=\"preserve\">\(contents)</text>"
     }
 }

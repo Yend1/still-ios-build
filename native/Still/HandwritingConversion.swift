@@ -10,12 +10,38 @@ struct SelectionRecognitionRequest: Identifiable {
     let pageID: UUID
     let source: NotePage
     let polygon: [CGPoint]
+    var layerID: UUID? = nil
+    var indices = IndexSet()
+    var placementID: UUID? = nil
+
+    var original: InkLayer? { source.layers.first { $0.id == layerID } }
+    var supportsReplacement: Bool { !indices.isEmpty && original != nil }
+    var recognitionPage: NotePage {
+        guard supportsReplacement, let original else { return source }
+        let selected = original.replacingSelection(indices, keepSelected: true)
+        return NotePage(id: source.id, paper: .blank, layers: [selected], geometry: source.canvas)
+    }
+
+    func replacement(text: String) throws -> InkLayer {
+        guard let original, original.visible, !original.locked, supportsReplacement else { throw HandwritingConversionError.changedInk }
+        let area = polygon.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
+        let boxes = original.editableStrokeBounds
+        let bounds = indices.reduce(CGRect.null) { result, i in
+            boxes.indices.contains(i) ? result.union(boxes[i]) : result
+        }.intersection(area).intersection(source.canvas.rect)
+        guard !bounds.isNull, !bounds.isEmpty else { throw HandwritingConversionError.changedInk }
+        var layer = try original.erasing(polygon)
+        let block = PageTextBlock(text: text, fitting: bounds)
+        layer.textBlocks = (layer.textBlocks ?? []) + [block]
+        return layer
+    }
 }
 
 struct HandwritingDraft {
     var pageID: UUID
     var inkRevision: Int
     var text: String
+    var selection: SelectionRecognitionRequest? = nil
 }
 
 enum HandwritingDestination { case append, newPage }

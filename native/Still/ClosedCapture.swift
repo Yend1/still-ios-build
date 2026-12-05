@@ -481,7 +481,7 @@ extension NotebookStore {
     }
 
     private func hasRecentContent(_ page: NotePage) -> Bool {
-        if !page.text.isEmpty || !page.recognizedText.isEmpty || !(page.sourceText ?? "").isEmpty ||
+        if !page.text.isEmpty || !page.positionedText.isEmpty || !page.recognizedText.isEmpty || !(page.sourceText ?? "").isEmpty ||
             page.bookmarked || !page.tags.isEmpty || page.background != nil || page.imageBackground != nil || page.pdf != nil ||
             page.referenceArtwork != nil || !(page.quickNotes ?? []).isEmpty || !(page.pageLinks ?? []).isEmpty ||
             !(page.links ?? []).isEmpty { return true }

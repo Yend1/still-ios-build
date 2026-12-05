@@ -111,6 +111,10 @@ extension InkLayer {
         return tool != .highlighter && tool != .shader && !(tool == .monoline && isEmpty)
     }
     func validateInk() throws {
+        if let blocks = textBlocks {
+            guard blocks.count <= 10000, Set(blocks.map(\.id)).count == blocks.count,
+                  blocks.allSatisfy(\.valid) else { throw HighlighterError.invalid }
+        }
         guard opacity.isFinite, (0...1).contains(opacity) else { throw HighlighterError.invalid }
         guard highlights == nil || fineliners == nil else { throw HighlighterError.invalid }
         if let strokes = fineliners {

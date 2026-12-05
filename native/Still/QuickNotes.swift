@@ -73,7 +73,7 @@ extension NotePage {
     /// One level of placed notes is supported. Imports reject deeper nesting.
     var archivePages: [NotePage] { [self] + (quickNotes ?? []).map(\.content) }
     var assetNames: [String] { archivePages.flatMap { $0.rasterAssets + [$0.geometry?.shredBackdrop?.file].compactMap { $0 } + $0.pdfReferences.map(\.file) } }
-    var quickNoteSearchText: String { (quickNotes ?? []).map { [$0.title, $0.content.text, $0.content.recognizedText, $0.content.sourceText ?? ""].joined(separator: " ") }.joined(separator: " ") }
+    var quickNoteSearchText: String { (quickNotes ?? []).map { [$0.title, $0.content.text, $0.content.positionedText, $0.content.recognizedText, $0.content.sourceText ?? ""].joined(separator: " ") }.joined(separator: " ") }
 
     mutating func renewQuickNoteIdentities() {
         quickNotes = quickNotes?.map { original in

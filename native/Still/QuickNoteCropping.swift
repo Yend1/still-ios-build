@@ -89,7 +89,7 @@ extension NotebookStore {
         var required = note.sourceRect
         if note.content.layers != previous.content.layers {
             for layer in note.content.layers where layer.visible && layer.opacity > 0 {
-                let bounds = layer.inkBounds
+                let bounds = (layer.textBlocks ?? []).reduce(layer.inkBounds) { $0.union($1.frame) }
                 if !bounds.isNull && !bounds.isInfinite { required = required.union(bounds.insetBy(dx: -12, dy: -12)) }
             }
         }

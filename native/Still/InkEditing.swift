@@ -195,6 +195,7 @@ extension InkLayer {
             strokes.enumerated().compactMap { indices.contains($0.offset) == keepSelected ? $0.element : nil }
         }
         var layer = self
+        if keepSelected { layer.textBlocks = nil }
         if let fineliners { layer.fineliners = filtered(fineliners) }
         else if let highlights { layer.highlights = filtered(highlights) }
         else { layer.setDrawing(PKDrawing(strokes: filtered(drawing.strokes))) }
