@@ -72,6 +72,18 @@ import XCTest
     func testTapBackupInFilesRestoresToLibrary() {
         let app = launch(posture: "flat", backupPicker: true, seedFiles: true)
         tapFilesElement(app.buttons["DOCPicker.actionButton"].firstMatch, in: app)
+        // The setup export can leave its provider progress panel on screen.
+        // Start the actual first-import journey from a fresh launch.
+        let exported = app.collectionViews.descendants(matching: .any).matching(
+            NSPredicate(format: "label BEGINSWITH[c] %@", "Picker book")
+        ).firstMatch
+        let exportedOrClosed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            exported.exists || app.buttons["Import and quick actions"].isHittable
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [exportedOrClosed], timeout: 30), .completed)
+        app.terminate()
+        app.launchArguments.removeAll { $0 == "--seed-files-provider" }
+        app.launch()
         tapButton("Import and quick actions", in: app)
         tapButton("Restore notebook backup", in: app)
         tapButton("Browse Files", in: app)
