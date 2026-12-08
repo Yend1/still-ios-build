@@ -1,5 +1,5 @@
 name: Build and test Still
-run-name: Still Build 46
+run-name: Still Build 47
 on:
   workflow_dispatch:
     inputs:
@@ -31,13 +31,13 @@ jobs:
         run: |
           bash scripts/build-ios-device.sh
           mkdir -p dist
-          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-46-unsigned.ipa
+          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-47-unsigned.ipa
           cp native/build/device.*/device-build.json dist/
-          unzip -tq dist/Still-Build-46-unsigned.ipa
-          cd dist && shasum -a 256 Still-Build-46-unsigned.ipa > SHA256SUMS.txt
+          unzip -tq dist/Still-Build-47-unsigned.ipa
+          cd dist && shasum -a 256 Still-Build-47-unsigned.ipa > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Still-Build-46
+          name: Still-Build-47
           path: dist/
           if-no-files-found: error
           retention-days: 3
@@ -83,7 +83,8 @@ jobs:
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testTapBackupInFilesRestoresToLibrary
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testBookAndBackupCopiedFromFilesImportWithOneTap)
           elif [[ "${{ inputs.task }}" == desk-text-* ]]; then
-            test_args+=(-only-testing:StillFocusedTests/PositionedTextTests -only-testing:StillFocusedTests/AreaRecognitionTests
+            test_args+=(-only-testing:StillFocusedTests/PencilShapeHoldTests -only-testing:StillFocusedTests/HeldInkShapeTests
+                       -only-testing:StillFocusedTests/PositionedTextTests -only-testing:StillFocusedTests/AreaRecognitionTests
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testDoubleTapConvertedWordAfterMovingIt)
           elif [[ "${{ inputs.task }}" == desk-tools-* ]]; then
             test_args+=(-only-testing:StillFocusedTests/PositionedTextTests -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testDoubleTapConvertedWordAfterMovingIt -only-testing:StillFocusedTests/FountainSoundTests -only-testing:StillFocusedTests/AreaRecognitionTests

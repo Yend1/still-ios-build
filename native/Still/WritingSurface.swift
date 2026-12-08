@@ -379,6 +379,36 @@ import UIKit.UIGestureRecognizerSubclass
 final class NotebookCanvas: PKCanvasView {
     private let history = UndoManager()
     override var editingInteractionConfiguration: UIEditingInteractionConfiguration { .none }
+    // PencilKit can host its selection menu on a descendant of the scroll view.
+    // Only detach menu presenters on the touched ink surface. The notebook's
+    // own selection controls and editable text live outside this canvas.
+    private struct SuspendedMenu {
+        weak var owner: UIView?
+        let interaction: UIInteraction
+    }
+    private var suspendedMenus: [SuspendedMenu] = []
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        if tool is PKInkingTool, let hit {
+            var target: UIView? = hit
+            while let view = target {
+                for interaction in view.interactions where interaction is UIEditMenuInteraction || interaction is UIContextMenuInteraction {
+                    suspendedMenus.append(SuspendedMenu(owner: view, interaction: interaction))
+                    view.removeInteraction(interaction)
+                }
+                if view === self { break }
+                target = view.superview
+            }
+        } else if !(tool is PKInkingTool), !suspendedMenus.isEmpty {
+            for menu in suspendedMenus where menu.interaction.view == nil {
+                menu.owner?.addInteraction(menu.interaction)
+            }
+            suspendedMenus.removeAll()
+        }
+        return hit
+    }
+
     var programmaticChange: ((PKDrawing) -> Void)?
     private(set) var isReplacingDrawing = false
     override var undoManager: UndoManager? { history }

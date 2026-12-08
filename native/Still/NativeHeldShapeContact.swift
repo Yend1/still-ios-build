@@ -20,12 +20,19 @@ import UIKit.UIGestureRecognizerSubclass
     private var tookOver = false
     private var canvas: NotebookCanvas? { view as? NotebookCanvas }
 
-    override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+    override func canPrevent(_ other: UIGestureRecognizer) -> Bool {
+        guard let canvas, let owner = other.view, owner.isDescendant(of: canvas),
+              other !== canvas.drawingGestureRecognizer else { return false }
+        return other is UILongPressGestureRecognizer
+    }
     override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         guard pencil == nil, let canvas, let tool = canvas.tool as? PKInkingTool,
               let touch = touches.first(where: { $0.type == .pencil }) else { return }
+        // Claim menu long presses from Pencil-down, before either hold timer fires.
+        // The drawing recognizer continues to receive the same stroke.
+        state = .began
         pencil = touch
         self.tool = tool
         if tool.inkType == .fountainPen && UserDefaults.standard.bool(forKey: FountainPlayback.setting) {
@@ -93,12 +100,12 @@ import UIKit.UIGestureRecognizerSubclass
                 diameter: tool.width, force: pressure, azimuth: azimuth, altitude: altitude)
         }
         finish(with: stroke)
-        state = .failed
+        state = .ended
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         cancelTracking()
-        state = .failed
+        state = state == .possible ? .failed : .cancelled
     }
     override func reset() {
         super.reset()

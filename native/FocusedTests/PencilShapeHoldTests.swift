@@ -5,6 +5,34 @@ import XCTest
 
 @MainActor
 final class PencilShapeHoldTests: XCTestCase {
+    func testWritingHoldSuppressesCanvasMenusAndKeepsDrawingAndLassoAvailable() throws {
+        let canvas = NotebookCanvas(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        canvas.layoutIfNeeded()
+        let point = CGPoint(x: 40, y: 50)
+        let surface = try XCTUnwrap(canvas.hitTest(point, with: nil))
+        let menu = UIEditMenuInteraction(delegate: nil)
+        surface.addInteraction(menu)
+        let context = UIEditMenuInteraction(delegate: nil)
+        canvas.addInteraction(context)
+        let press = UILongPressGestureRecognizer()
+        surface.addGestureRecognizer(press)
+        let hold = NativeHeldShapeContact(target: nil, action: nil)
+        canvas.addGestureRecognizer(hold)
+
+        canvas.tool = PKInkingTool(.pencil, color: .black, width: 3)
+        _ = canvas.hitTest(point, with: nil)
+        XCTAssertNil(menu.view)
+        XCTAssertNil(context.view)
+        XCTAssertTrue(hold.canPrevent(press))
+        XCTAssertFalse(hold.canPrevent(canvas.drawingGestureRecognizer))
+        XCTAssertFalse(hold.canPrevent(canvas.panGestureRecognizer))
+
+        canvas.tool = PKLassoTool()
+        _ = canvas.hitTest(point, with: nil)
+        XCTAssertTrue(menu.view === surface)
+        XCTAssertTrue(context.view === canvas)
+    }
+
     func testHoldPreviewsTheLineAndLiftUsesTheLatestEndpointOnlyOnce() async throws {
         let page = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
         let hold = PencilShapeHold(holdDuration: 0.04)
