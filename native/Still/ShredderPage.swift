@@ -69,6 +69,7 @@ enum ShredderPage {
             result.imageBackground = try writeBackdrop(image)
         }
         result.geometry = PageGeometry(width: page.canvas.width, height: height, shredBackdrop: backdrop)
+        result.writingHeight = nil
         result.background = backdrop.file
         result.paper = .blank
         result.pdf = nil

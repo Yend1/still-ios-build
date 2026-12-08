@@ -41,9 +41,15 @@ struct PageGeometry: Codable, Equatable {
         return max(0, fillWidth ? widthScale : min(widthScale, viewport.height / size.height))
     }
 
+    func importedEditingScale(in viewport: CGSize) -> CGFloat {
+        // For unusually wide originals the allocation limit may preclude extending
+        // the paper far enough. In that case the editor can pan the original.
+        max(fitScale(in: viewport, fillWidth: true), viewport.height / size.height)
+    }
+
     /// Matches a newly opened notebook page. Tall paper starts at its top edge in landscape.
-    func initialDisplayFrame(in viewport: CGSize) -> CGRect {
-        let zoom = fitScale(in: viewport, fillWidth: viewport.width > viewport.height)
+    func initialDisplayFrame(in viewport: CGSize, fillWidth: Bool = false) -> CGRect {
+        let zoom = fillWidth ? importedEditingScale(in: viewport) : fitScale(in: viewport, fillWidth: viewport.width > viewport.height)
         let width = size.width * zoom, height = size.height * zoom
         return CGRect(x: max(0, (viewport.width - width) / 2), y: max(0, (viewport.height - height) / 2),
                       width: width, height: height)
@@ -56,13 +62,46 @@ extension NotePage {
     }
     // Invalid imported geometry is rejected by validation. A display fallback
     // avoids allocating an unbounded bitmap if damaged local data is encountered.
-    var canvas: PageGeometry { geometry?.isValid == true ? geometry! : .legacy }
+    var sourceCanvas: PageGeometry { geometry?.isValid == true ? geometry! : .legacy }
+    var canvas: PageGeometry {
+        let source = sourceCanvas
+        guard let writingHeight, source.shredBackdrop == nil, writingHeight > source.height else { return source }
+        let extended = PageGeometry(width: source.width, height: writingHeight)
+        return extended.isValid ? extended : source
+    }
+
+    func writingHeightToFill(_ viewport: CGSize) -> Double? {
+        let source = sourceCanvas
+        guard viewport.width.isFinite, viewport.height.isFinite, viewport.width >= 100, viewport.height >= 48,
+              source.shredBackdrop == nil else { return nil }
+        let height = ceil(source.width * viewport.height / viewport.width)
+        guard height > canvas.height, PageGeometry(width: source.width, height: height).isValid else { return nil }
+        return height
+    }
+
+    mutating func extendWritingHeight(to height: Double) {
+        let oldHeight = canvas.height
+        guard height > oldHeight, PageGeometry(width: sourceCanvas.width, height: height).isValid else { return }
+        if var markers = pageLinks {
+            for index in markers.indices { markers[index].y *= oldHeight / height }
+            pageLinks = markers
+        }
+        writingHeight = height
+    }
     var textRect: CGRect { CGRect(x: 72, y: 90, width: canvas.size.width - 144, height: max(0, canvas.size.height - 164)) }
     var canAdoptViewport: Bool {
         geometry == nil && text.isEmpty && recognizedText.isEmpty && sourceText == nil
             && background == nil && imageBackground == nil && pdf == nil && referenceArtwork == nil && textLayout == nil
             && (links?.isEmpty ?? true) && (quickNotes?.isEmpty ?? true)
             && layers.allSatisfy { ($0.highlights?.isEmpty ?? true) && ($0.fineliners?.isEmpty ?? true) && ($0.data.isEmpty || (try? PKDrawing(data: $0.data).strokes.isEmpty) == true) }
+    }
+}
+
+extension Notebook {
+    func usesImportedWritingPaper(_ page: NotePage) -> Bool {
+        page.sizing == nil && page.geometry?.shredBackdrop == nil &&
+            (page.writingHeight != nil || page.referenceArtwork != nil ||
+             page.originalTemplateVisible != nil || sourceArchive?.lowercased().hasSuffix(".stillremarkable") == true)
     }
 }
 

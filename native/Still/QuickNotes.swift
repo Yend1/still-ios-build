@@ -87,7 +87,7 @@ extension NotePage {
 
     func validateQuickNotes() throws {
         let notes = quickNotes ?? []
-        guard geometry?.isValid ?? true, notes.count <= 100, Set(notes.map(\.id)).count == notes.count else { throw QuickNoteError.invalidPlacement }
+        guard geometry?.isValid ?? true, writingHeight == nil || writingHeight == canvas.height, notes.count <= 100, Set(notes.map(\.id)).count == notes.count else { throw QuickNoteError.invalidPlacement }
         for note in notes {
             guard note.fits(in: canvas.size), note.content.quickNotes?.isEmpty ?? true,
                   !note.content.layers.isEmpty else { throw QuickNoteError.invalidPlacement }

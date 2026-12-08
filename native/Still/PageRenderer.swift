@@ -86,7 +86,7 @@ enum PageRenderer {
 
     static func draw(page sourcePage: NotePage, assets: URL, in c: CGContext, warm: Bool, ink: Bool = true, handwritingOnly: Bool = false, drawBackground: Bool = true) {
         let page = sourcePage.displayedPaper
-        let size = page.canvas.size, rect = page.canvas.rect
+        let rect = page.canvas.rect
         c.saveGState(); defer { c.restoreGState() }
         c.clip(to: rect)
         var drewOriginalReference = false
@@ -103,7 +103,7 @@ enum PageRenderer {
                 // Filling white inside this group changes antialiased template
                 // crossings even when every stroke command is unchanged.
                 c.beginTransparencyLayer(auxiliaryInfo: nil)
-                drewTranslatedOriginals = NotebookPDF.draw(paper,assets: assets,in: c,rect: rect,fillPaper: false)
+                drewTranslatedOriginals = NotebookPDF.draw(paper,assets: assets,in: c,rect: page.sourceCanvas.rect,fillPaper: false)
                 if drewTranslatedOriginals {
                     for layer in page.layers where layer.belowText == true {
                         drawLayer(layer,in: c,rect: rect,groupHighlightInk: false)
@@ -117,19 +117,20 @@ enum PageRenderer {
             // paperless placement, handwriting recognition and visibility edits.
             if !handwritingOnly, let artwork = page.referenceArtwork,
                artwork.showsPaper, artwork.showsInk, let original = page.pdf {
-                drewOriginalReference = NotebookPDF.draw(original, assets: assets, in: c, rect: rect)
+                drewOriginalReference = NotebookPDF.draw(original, assets: assets, in: c, rect: page.sourceCanvas.rect)
             }
             if drewOriginalReference || drewTranslatedOriginals {
                 // New text and editable layers are still drawn above this below.
             } else if !handwritingOnly, let artwork = page.referenceArtwork, artwork.showsPaper {
-                if !NotebookPDF.draw(artwork.paper, assets: assets, in: c, rect: rect) {
+                if !NotebookPDF.draw(artwork.paper, assets: assets, in: c, rect: page.sourceCanvas.rect) {
                     ("Original template unavailable" as NSString).draw(at: CGPoint(x: 64, y: 90), withAttributes: [.foregroundColor: UIColor.red])
                 }
             } else if !handwritingOnly, page.referenceArtwork == nil, page.originalTemplateVisible != false, let pdf = page.pdf {
-                if !NotebookPDF.draw(pdf, assets: assets, in: c, rect: rect) {
+                if !NotebookPDF.draw(pdf, assets: assets, in: c, rect: page.sourceCanvas.rect) {
                     ("Original document unavailable" as NSString).draw(at: CGPoint(x: 64, y: 90), withAttributes: [.font: UIFont.systemFont(ofSize: 20), .foregroundColor: UIColor.darkGray])
                 }
             } else if !handwritingOnly, let name = page.background, let image = page.visibleBackground(named: name, assets: assets) {
+                let size = page.sourceCanvas.size
                 let scale = min(size.width / image.size.width, size.height / image.size.height)
                 let imageSize = CGSize(width: image.size.width * scale, height: image.size.height * scale)
                 image.draw(in: CGRect(x: (size.width-imageSize.width)/2, y: (size.height-imageSize.height)/2, width: imageSize.width, height: imageSize.height))
@@ -140,7 +141,7 @@ enum PageRenderer {
         // This reference belongs beneath new editable ink, including when a
         // placed note hides its paper or handwriting recognition omits templates.
         if !drewOriginalReference, let artwork = page.referenceArtwork, artwork.showsInk {
-            if !NotebookPDF.draw(artwork.ink, assets: assets, in: c, rect: rect, fillPaper: false) {
+            if !NotebookPDF.draw(artwork.ink, assets: assets, in: c, rect: page.sourceCanvas.rect, fillPaper: false) {
                 ("Original ink unavailable" as NSString).draw(at: CGPoint(x: 64, y: 120), withAttributes: [.foregroundColor: UIColor.red])
             }
         }

@@ -804,7 +804,7 @@ struct NotebookBackdrop: View, Equatable {
                                           layers: [], text: page.text, background: page.background,
                                           pdf: page.pdf, referenceArtwork: page.referenceArtwork,
                                           originalTemplateVisible: page.originalTemplateVisible, textLayout: page.textLayout,
-                                          geometry: page.geometry, sizing: page.sizing)
+                                          geometry: page.geometry, sizing: page.sizing, writingHeight: page.writingHeight)
         self.assets = assets
         self.warm = warm
         self.scale = InkRasterResolution.scale(for: page.canvas.size, requested: scale)
@@ -880,6 +880,7 @@ struct NotebookPageView: View {
     @State private var editedWords = ""
     var placementID: UUID? = nil
     var measuredPaper: PageGeometry?
+    var measuredWritingHeight: Double?
     var displayPage: NotePage? {
         guard var page = store.pageContent(bookID: bookID, pageID: pageID, placementID: placementID) else { return nil }
         if let measuredPaper, placementID == nil, page.geometry == nil,
@@ -887,6 +888,7 @@ struct NotebookPageView: View {
             page.geometry = measuredPaper
             page.sizing = .device
         }
+        if let measuredWritingHeight { page.extendWritingHeight(to: measuredWritingHeight) }
         return page.displayedPaper
     }
     private func blockSurface(_ page: NotePage) -> some View {
@@ -953,7 +955,11 @@ struct NotebookPageView: View {
                         NotebookBackdrop(page: underlay.withoutTextBlocks, assets: store.assets, warm: store.library.preferences.warmPaper,
                                          scale: pixelsPerPoint, ink: true).equatable().allowsHitTesting(false)
                     } else if page.referenceArtwork == nil, page.originalTemplateVisible != false, let pdf = page.pdf {
-                        PDFDocumentSurface(reference: pdf, assets: store.assets, reading: session.readOnly).allowsHitTesting(session.readOnly)
+                        PDFDocumentSurface(reference: pdf, assets: store.assets, reading: session.readOnly)
+                            .frame(width: page.sourceCanvas.width, height: page.sourceCanvas.height)
+                            .frame(maxHeight: .infinity, alignment: .top)
+                            .background(Color.white)
+                            .allowsHitTesting(session.readOnly)
                         NotebookBackdrop(page: page, assets: store.assets, warm: store.library.preferences.warmPaper,
                                          scale: pixelsPerPoint, ink: false, drawBackground: false).equatable().allowsHitTesting(false)
                     } else {
@@ -1349,6 +1355,30 @@ struct CurlBook: UIViewControllerRepresentable {
             previousFit = 0
             view.setNeedsLayout()
         }
+        // Keep source coordinates fixed. Extra space is previewed during layout and
+        // becomes part of the saved page on the first editing gesture.
+        private func measureImportedPaper(in viewport: CGSize) -> Bool {
+            var root = hosting.rootView
+            guard root.placementID == nil, let book = root.store.notebook(root.bookID),
+                  let page = book.pages.first(where: { $0.id == pageID }),
+                  book.usesImportedWritingPaper(page) else { return false }
+            let height = root.session.readOnly ? nil : page.writingHeightToFill(viewport)
+            if root.measuredWritingHeight != height {
+                root.measuredWritingHeight = height
+                hosting.rootView = root
+                refreshCanvasGeometry()
+                let owner = root.session.inputOwner(hostID)
+                owner.commitMeasuredPaper = nil
+                if let height {
+                    owner.commitMeasuredPaper = { [weak owner, weak store = root.store, bookID = book.id, pageID] in
+                        owner?.commitMeasuredPaper = nil
+                        store?.editPage(bookID, pageID) { $0.extendWritingHeight(to: height) }
+                    }
+                }
+            }
+            return !root.session.readOnly
+        }
+
         private func measurePaper(in viewport: CGSize) {
             var root = hosting.rootView
             guard root.session.canReceiveInput(pageID: pageID, hostID: hostID),
@@ -1381,12 +1411,13 @@ struct CurlBook: UIViewControllerRepresentable {
             super.viewDidLayoutSubviews()
             guard scroll.bounds.width > 0, scroll.bounds.height > 0 else { return }
             let viewport = scroll.bounds.size
-            measurePaper(in: viewport)
-            let widthFit = allowsLandscapeWidthFit && viewport.width > viewport.height
+            let importedWriting = measureImportedPaper(in: viewport)
+            if !importedWriting { measurePaper(in: viewport) }
+            let widthFit = importedWriting || (allowsLandscapeWidthFit && viewport.width > viewport.height)
             let presentationChanged = previousWidthFit != widthFit || (!allowsLandscapeWidthFit && previousViewport != viewport)
             previousViewport = viewport
-            let fullPageScale = canvasGeometry.fitScale(in: viewport)
-            let fit = canvasGeometry.fitScale(in: viewport, fillWidth: widthFit)
+            let fit = importedWriting ? canvasGeometry.importedEditingScale(in: viewport) : canvasGeometry.fitScale(in: viewport, fillWidth: widthFit)
+            let fullPageScale = importedWriting ? fit : canvasGeometry.fitScale(in: viewport)
             if presentationChanged || abs(fit - previousFit) > 0.001
                 || abs(fullPageScale - scroll.minimumZoomScale) > 0.001 {
                 let relative = previousFit > 0 && !presentationChanged ? scroll.zoomScale / previousFit : 1
@@ -1403,9 +1434,9 @@ struct CurlBook: UIViewControllerRepresentable {
             refreshDisplayResolution()
         }
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { hosting.view }
-        func cachedDisplayFrame(for geometry: PageGeometry, in viewport: CGSize) -> CGRect? {
+        func cachedDisplayFrame(for geometry: PageGeometry, in viewport: CGSize, fillWidth: Bool) -> CGRect? {
             guard isViewLoaded, previousFit > 0, allowsLandscapeWidthFit, canvasGeometry == geometry,
-                  scroll.bounds.size == viewport, previousWidthFit == (viewport.width > viewport.height) else { return nil }
+                  scroll.bounds.size == viewport, previousWidthFit == (fillWidth || viewport.width > viewport.height) else { return nil }
             return hosting.view.convert(hosting.view.bounds, to: view)
         }
         func scrollViewDidZoom(_ scrollView: UIScrollView) {
@@ -1515,8 +1546,10 @@ struct CurlBook: UIViewControllerRepresentable {
                 sheet.geometry = parent.store.deviceGeometry(bookID: parent.bookID, viewport: viewport)
                 sheet.sizing = .device
             }
-            let frame = hosts[sheet.id]?.cachedDisplayFrame(for: sheet.canvas, in: viewport)
-                ?? sheet.canvas.initialDisplayFrame(in: viewport)
+            let importedWriting = !parent.session.readOnly && parent.store.notebook(parent.bookID)?.usesImportedWritingPaper(sheet) == true
+            if importedWriting, let height = sheet.writingHeightToFill(viewport) { sheet.extendWritingHeight(to: height) }
+            let frame = hosts[sheet.id]?.cachedDisplayFrame(for: sheet.canvas, in: viewport, fillWidth: importedWriting)
+                ?? sheet.canvas.initialDisplayFrame(in: viewport, fillWidth: importedWriting)
             return NotebookTurnPreview(page: sheet, frame: frame, viewport: viewport,
                                        displayScale: controller.view.traitCollection.displayScale, assets: parent.store.assets,
                                        warmPaper: parent.store.library.preferences.warmPaper)

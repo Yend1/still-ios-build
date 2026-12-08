@@ -84,6 +84,7 @@ struct NotePage: Identifiable, Codable, Equatable {
     // Explicit intent for newly created paper. Nil preserves legacy/imported
     // template layout even when its dimensions happen to match this device.
     var sizing: PageSizing? = nil
+    var writingHeight: Double? = nil
 
     /// Project the selected photo into the renderer's paper slot. The saved
     /// document keeps its source references, navigation, and layer visibility.

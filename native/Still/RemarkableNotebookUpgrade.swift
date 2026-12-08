@@ -139,7 +139,7 @@ import CryptoKit
                     _ = try original(previous.paper.file)
                     _ = try original(previous.ink.file)
                 }
-                var layers = try RemarkableInkRebase.layers(source.layers,from: source.canvas,to: current.canvas).map { original in
+                var layers = try RemarkableInkRebase.layers(source.layers,from: source.sourceCanvas,to: current.sourceCanvas).map { original in
                     var layer = original; layer.belowText = true; return layer
                 }
                 guard layers.count + current.layers.count <= 100 else { throw Failure.tooManyLayers }
