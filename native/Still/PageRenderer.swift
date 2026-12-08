@@ -86,7 +86,7 @@ enum PageRenderer {
 
     static func draw(page sourcePage: NotePage, assets: URL, in c: CGContext, warm: Bool, ink: Bool = true, handwritingOnly: Bool = false, drawBackground: Bool = true) {
         let page = sourcePage.displayedPaper
-        let rect = page.canvas.rect
+        let size = page.canvas.size, rect = page.canvas.rect
         c.saveGState(); defer { c.restoreGState() }
         c.clip(to: rect)
         var drewOriginalReference = false
