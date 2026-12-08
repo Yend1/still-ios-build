@@ -233,6 +233,49 @@ final class PencilShapeHoldTests: XCTestCase {
         }
     }
 
+    func testFountainShapePaintsItsPathAfterLiftAndArchive() throws {
+        let color = UIColor(red: 0.05, green: 0.12, blue: 0.85, alpha: 1)
+        let line = [CGPoint(x: 20, y: 48), CGPoint(x: 140, y: 48)]
+        let circle = (0...64).map { i in
+            let angle = CGFloat(i) * .pi / 32
+            return CGPoint(x: 80 + 35 * cos(angle), y: 55 + 35 * sin(angle))
+        }
+        let box = CGRect(x: 0, y: 0, width: 160, height: 110)
+        for widthPreset in [ToolSizePreset.thin, .medium, .thick] {
+            let width = InkTool.fountain.nominalWidth(for: InkTool.fountain.widthSetting(for: widthPreset))
+            for (vertices, probes) in [(line, [CGPoint(x: 40, y: 48), CGPoint(x: 80, y: 48), CGPoint(x: 120, y: 48)]),
+                                       (circle, [circle[0], circle[16], circle[32], circle[48]])] {
+                let stroke = try XCTUnwrap(HeldPencilInk.stroke(vertices, ink: PKInk(.fountainPen, color: color),
+                    diameter: width, force: 0.15, azimuth: 0.8, altitude: 0.65))
+                var layer = InkLayer()
+                layer.setDrawing(PKDrawing(strokes: [stroke]))
+                let data = try JSONEncoder().encode(layer)
+                let stored = try JSONDecoder().decode(InkLayer.self, from: data)
+                let restored = try stored.decodedDrawing()
+                XCTAssertEqual(restored.strokes.count, 1)
+                let image = try XCTUnwrap(restored.image(from: box, scale: 2).cgImage)
+                let rowBytes = image.width * 4
+                let bitmap = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height,
+                    bitsPerComponent: 8, bytesPerRow: rowBytes, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
+                bitmap.setFillColor(UIColor.white.cgColor)
+                bitmap.fill(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+                bitmap.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+                let pixels = try XCTUnwrap(bitmap.data).assumingMemoryBound(to: UInt8.self)
+                for probe in probes {
+                    let x = Int(probe.x * 2), y = Int(probe.y * 2)
+                    let hasInk = ((y - 5)...(y + 5)).contains { row in
+                        ((x - 5)...(x + 5)).contains { column in
+                            let offset = row * rowBytes + 4 * column
+                            return Int(pixels[offset + 2]) - Int(pixels[offset]) > 30
+                        }
+                    }
+                    XCTAssertTrue(hasInk, "Missing fountain ink at " + String(describing: probe) + " with width " + String(describing: width))
+                }
+            }
+        }
+    }
+
     private func traceLine(from start: CGPoint, with hold: PencilShapeHold) {
         for index in 1...15 {
             hold.move(to: CGPoint(x: start.x + CGFloat(index * 6), y: start.y + CGFloat(index % 2)))
