@@ -109,7 +109,14 @@ enum HeldPencilInk {
             // Repeated corner controls pin the PencilKit spline at a square or triangle vertex.
             if vertices.count <= 5 { append(b); append(b) }
         }
-        return PKStroke(ink: ink, path: PKStrokePath(controlPoints: controls, creationDate: Date()))
+        let path = PKStrokePath(controlPoints: controls, creationDate: Date())
+        if ink.inkType == .fountainPen {
+            let centerline = CGMutablePath()
+            centerline.addLines(between: vertices)
+            let outline = centerline.copy(strokingWithWidth: diameter, lineCap: .round, lineJoin: .round, miterLimit: 1)
+            return PKStroke(ink: ink, path: path, transform: .identity, mask: UIBezierPath(cgPath: outline))
+        }
+        return PKStroke(ink: ink, path: path)
     }
 }
 
