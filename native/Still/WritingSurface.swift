@@ -627,7 +627,7 @@ struct InkCanvas: UIViewRepresentable {
         view.programmaticChange = { [weak view, weak session, weak coordinator = context.coordinator] drawing in
             guard session?.isActive(pageID: pageID, hostID: hostID) == true, session?.readOnly == false,
                   session?.activeLayerWritable == true, let view, let coordinator else { return }
-            coordinator.publish(drawing, on: view, using: self)
+            coordinator.publishCanvasEdit(drawing, on: view, using: self)
             onEnd()
         }
         if session.isActive(pageID: pageID, hostID: hostID) {
@@ -687,9 +687,15 @@ struct InkCanvas: UIViewRepresentable {
             let active = parent.session.isActive(pageID: pageID, hostID: parent.hostID)
             if acceptsHeldShape, let live = parent.currentLayer() {
                 let base = displaysDrawing(from: live) ? baseline : live.drawing
-                if canvas.drawing != base { canvas.drawing = base }
-                lastAssignedDrawing = base
-                if let stroke { canvas.replaceDrawing(PKDrawing(strokes: base.strokes + [stroke])) }
+                // Commit directly to the owning layer. The view's optional edit callback
+                // may not be installed yet for the first stroke on a newly opened page.
+                nativeGestureRetired = true
+                let finished = stroke.map { PKDrawing(strokes: base.strokes + [$0]) } ?? base
+                if canvas.drawing != finished { canvas.drawing = finished }
+                if stroke != nil {
+                    publish(finished, on: canvas)
+                    parent.onEnd()
+                } else { lastAssignedDrawing = base }
             }
             hasHeldShape = false
             nativeGestureRetired = true
@@ -699,6 +705,12 @@ struct InkCanvas: UIViewRepresentable {
         func displaysDrawing(from layer: InkLayer) -> Bool {
             guard let source = lastModelInk, source.id == layer.id else { return false }
             return source.data == layer.data && source.inkTypes == layer.inkTypes
+        }
+        func publishCanvasEdit(_ drawing: PKDrawing, on canvas: NotebookCanvas, using input: InkCanvas) {
+            // Only a new native pen gesture may replace an accepted programmatic
+            // stroke. A delayed PencilKit callback may still contain the old page.
+            nativeGestureRetired = true
+            publish(drawing, on: canvas, using: input)
         }
         func publish(_ drawing: PKDrawing, on canvas: PKCanvasView, using input: InkCanvas? = nil) {
             // The model returns the exact archive it accepted. Re-archiving the live

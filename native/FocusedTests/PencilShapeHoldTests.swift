@@ -165,6 +165,73 @@ final class PencilShapeHoldTests: XCTestCase {
         XCTAssertEqual(try live.decodedDrawing().strokes.count, 2)
     }
 
+    func testFirstSnappedLineAndCircleSurviveLateEmptyDrawingAndRelaunch() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = NotebookStore(root: root, seed: false)
+        let bookID = store.create(title: "Drawing")
+        let page = try XCTUnwrap(store.notebook(bookID)?.pages.first)
+        let layer = try XCTUnwrap(page.layers.first)
+        let session = WritingSession()
+        session.tool = .pencil
+        let canvas = NotebookCanvas()
+        let current = { store.notebook(bookID)?.pages.first?.layers.first }
+        let hostID = UUID()
+        session.activePageID = page.id
+        session.activeHostID = hostID
+        let input = InkCanvas(pageID: page.id, hostID: hostID, layer: layer, session: session,
+            currentLayer: current, onChange: { drawing in
+                guard let original = current() else { return nil }
+                var replacement = original
+                replacement.setDrawing(drawing)
+                return store.commitSelection(bookID: bookID, pageID: page.id, placementID: nil,
+                    original: original, replacement: replacement) ? replacement : nil
+            }, onEnd: {})
+        let coordinator = input.makeCoordinator()
+        coordinator.lastModelInk = layer
+        let line = (0...12).map { CGPoint(x: 10 + $0 * 5, y: 20) }
+        let circle = (0...40).map { index in
+            let angle = CGFloat(index) * .pi / 20
+            return CGPoint(x: 100 + 30 * cos(angle), y: 100 + 30 * sin(angle))
+        }
+        for (index, samples) in [line, circle].enumerated() {
+            let baseline = canvas.drawing
+            coordinator.canvasViewDidBeginUsingTool(canvas)
+            let hold = PencilShapeHold(holdDuration: 0.02)
+            let snapped = expectation(description: "Visible shape")
+            var preview: [CGPoint] = []
+            hold.begin(at: samples[0], in: canvas) { points in
+                preview = points
+                snapped.fulfill()
+            }
+            for point in samples.dropFirst() { hold.move(to: point) }
+            await fulfillment(of: [snapped], timeout: 3)
+            XCTAssertTrue(coordinator.beginHeldShape())
+            let vertices = try XCTUnwrap(index == 0 ? hold.finish(at: samples.last) : hold.finish())
+            XCTAssertEqual(vertices, preview)
+            let stroke = try XCTUnwrap(HeldPencilInk.stroke(vertices, ink: PKInk(.pencil, color: .black), diameter: 3))
+            coordinator.finishHeldShape(stroke, on: canvas, baseline: baseline)
+            canvas.drawing = baseline
+            coordinator.canvasViewDrawingDidChange(canvas)
+            XCTAssertEqual(canvas.drawing.strokes.count, index + 1)
+            XCTAssertEqual(try current()?.decodedDrawing().strokes.count, index + 1)
+        }
+        XCTAssertTrue(store.saveNow())
+        let reopened = NotebookStore(root: root, seed: false)
+        let saved = try XCTUnwrap(reopened.notebook(bookID)?.pages.first?.layers.first).decodedDrawing()
+        XCTAssertEqual(saved.strokes.count, 2)
+        for stroke in saved.strokes {
+            let bounds = stroke.renderBounds.integral
+            XCTAssertFalse(bounds.isEmpty)
+            let image = try XCTUnwrap(PKDrawing(strokes: [stroke]).image(from: bounds, scale: 2).cgImage)
+            let mask = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height,
+                bitsPerComponent: 8, bytesPerRow: image.width, space: nil, bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue))
+            mask.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            let pixels = try XCTUnwrap(mask.data).assumingMemoryBound(to: UInt8.self)
+            XCTAssertTrue(UnsafeBufferPointer(start: pixels, count: image.width * image.height).contains { $0 > 0 })
+        }
+    }
+
     private func traceLine(from start: CGPoint, with hold: PencilShapeHold) {
         for index in 1...15 {
             hold.move(to: CGPoint(x: start.x + CGFloat(index * 6), y: start.y + CGFloat(index % 2)))

@@ -71,8 +71,9 @@ import UIKit
         onSnap(recognized.points(at: tip))
     }
 
-    func finish(at point: CGPoint) -> [CGPoint]? {
-        let result = shape?.points(at: point.x.isFinite && point.y.isFinite ? point : tip)
+    func finish(at point: CGPoint? = nil) -> [CGPoint]? {
+        let endpoint = point.flatMap { $0.x.isFinite && $0.y.isFinite ? $0 : nil } ?? tip
+        let result = shape?.points(at: endpoint)
         cancel()
         return result
     }

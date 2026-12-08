@@ -123,7 +123,11 @@ struct BallpointStroke {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let pencil, touches.contains(pencil) else { return }
         for sample in event?.coalescedTouches(for: pencil) ?? [pencil] { append(sample) }
-        if let points = hold.finish(at: pencil.preciseLocation(in: self)), let draft {
+        finishContact(at: pencil.preciseLocation(in: self))
+    }
+
+    private func finishContact(at endpoint: CGPoint? = nil) {
+        if let points = hold.finish(at: endpoint), let draft {
             let stroke = HeldPencilInk.stroke(points, ink: PKInk(.pen, color: draft.color),
                 diameter: BallpointStroke.particleDiameter(for: draft.width))
             finish(with: stroke)
@@ -133,7 +137,7 @@ struct BallpointStroke {
     }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let pencil, touches.contains(pencil) else { return }
-        finish()
+        finishContact()
     }
 
     private func append(_ touch: UITouch) {
@@ -171,7 +175,7 @@ struct BallpointStroke {
     }
 
     func finish() {
-        // Preserve interrupted freehand input. A shape is committed only on Pencil lift.
+        // Explicit teardown discards a pending shape when its layer or tool changes.
         finish(with: hold.isSnapped ? nil : draft?.stroke())
     }
 

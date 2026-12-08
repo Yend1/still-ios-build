@@ -262,6 +262,9 @@ final class FinelinerCanvas: UIView {
         let tip = input.location(in: self)
         if let shape = shapeHold.finish(at: tip) { previewShape(shape) }
         else { update(at: tip, isFinal: true) }
+        finishContact()
+    }
+    private func finishContact() {
         guard touch != nil else { return }
         if tool.usesFinelinerLayer {
             if let new = draftStroke(), new.isValid { fineliners.append(new) }
@@ -277,7 +280,10 @@ final class FinelinerCanvas: UIView {
     }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let touch, touches.contains(touch) else { return }
-        cancelGesture()
+        if let shape = shapeHold.finish() {
+            previewShape(shape)
+            finishContact()
+        } else { cancelGesture() }
     }
     override func didMoveToWindow() {
         super.didMoveToWindow()

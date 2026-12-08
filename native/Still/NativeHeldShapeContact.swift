@@ -85,6 +85,7 @@ import UIKit.UIGestureRecognizerSubclass
             stopSound()
             tookOver = true
             canvas.drawingGestureRecognizer.isEnabled = false
+            guard tookOver else { return }
             // Cancellation can finish a provisional stroke on some PencilKit versions.
             if canvas.drawing != baseline { canvas.drawing = baseline }
         }
@@ -93,23 +94,28 @@ import UIKit.UIGestureRecognizerSubclass
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let pencil, touches.contains(pencil), let canvas else { return }
-        let points = hold.finish(at: pencil.preciseLocation(in: canvas))
+        finishContact(at: pencil.preciseLocation(in: canvas))
+        state = .ended
+    }
+
+    private func finishContact(at endpoint: CGPoint? = nil) {
+        let points = hold.finish(at: endpoint)
         var stroke: PKStroke?
         if let points, let tool {
             stroke = HeldPencilInk.stroke(points, ink: PKInk(tool.inkType, color: tool.color),
                 diameter: tool.width, force: pressure, azimuth: azimuth, altitude: altitude)
         }
         finish(with: stroke)
-        state = .ended
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        cancelTracking()
+        guard let pencil, touches.contains(pencil) else { return }
+        finishContact()
         state = state == .possible ? .failed : .cancelled
     }
     override func reset() {
         super.reset()
-        cancelTracking()
+        finishContact()
     }
     func cancelTracking() { finish(with: nil) }
 

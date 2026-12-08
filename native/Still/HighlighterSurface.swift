@@ -245,6 +245,9 @@ final class HighlighterCanvas: UIView {
         let tip = input.location(in: self)
         if let shape = shapeHold.finish(at: tip) { previewShape(shape) }
         else { update(at: tip, isFinal: true) }
+        finishContact()
+    }
+    private func finishContact() {
         guard touch != nil else { return }
         if tool == .highlighter, !draft.isEmpty {
             let new = HighlighterStroke(points: LiveVectorStroke.highlightPoints(draft, width: strokeWidth), width: strokeWidth, color: color)
@@ -260,7 +263,10 @@ final class HighlighterCanvas: UIView {
     }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let touch, touches.contains(touch) else { return }
-        cancelGesture()
+        if let shape = shapeHold.finish() {
+            previewShape(shape)
+            finishContact()
+        } else { cancelGesture() }
     }
     override func didMoveToWindow() {
         super.didMoveToWindow()
