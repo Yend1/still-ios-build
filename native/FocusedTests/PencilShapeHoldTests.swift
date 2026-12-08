@@ -155,7 +155,8 @@ final class PencilShapeHoldTests: XCTestCase {
         XCTAssertEqual(first.location.y, vertices[0].y, accuracy: 0.25)
         XCTAssertEqual(last.location.x, vertices[1].x, accuracy: 0.25)
         XCTAssertEqual(last.location.y, vertices[1].y, accuracy: 0.25)
-        XCTAssertEqual(first.size.width, 4, accuracy: 0.1)
+        let outline = try XCTUnwrap(stored.mask)
+        XCTAssertEqual(outline.bounds.width, abs(vertices[1].x - vertices[0].x) + 4, accuracy: 0.1)
         XCTAssertTrue(session.canUndo)
         session.undo()
         XCTAssertEqual(live, initialLayer)
@@ -230,6 +231,60 @@ final class PencilShapeHoldTests: XCTestCase {
             bitmap.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
             let pixels = try XCTUnwrap(bitmap.data).assumingMemoryBound(to: UInt8.self)
             XCTAssertTrue(stride(from: 3, to: image.width * image.height * 4, by: 4).contains { pixels[$0] > 0 })
+        }
+    }
+
+    func testFountainShapePaintsItsPathAfterLiftAndArchive() throws {
+        let color = UIColor(red: 0.05, green: 0.12, blue: 0.85, alpha: 1)
+        let line = [CGPoint(x: 20, y: 48), CGPoint(x: 140, y: 48)]
+        let circle = (0...64).map { i in
+            let angle = CGFloat(i) * .pi / 32
+            return CGPoint(x: 80 + 35 * cos(angle), y: 55 + 35 * sin(angle))
+        }
+        let square = [CGPoint(x: 30, y: 20), CGPoint(x: 90, y: 20), CGPoint(x: 90, y: 80),
+                      CGPoint(x: 30, y: 80), CGPoint(x: 30, y: 20)]
+        let triangle = [CGPoint(x: 80, y: 15), CGPoint(x: 130, y: 85), CGPoint(x: 30, y: 85), CGPoint(x: 80, y: 15)]
+        let box = CGRect(x: 0, y: 0, width: 160, height: 110)
+        for widthPreset in [ToolSizePreset.thin, .medium, .thick] {
+            let width = InkTool.fountain.nominalWidth(for: InkTool.fountain.widthSetting(for: widthPreset))
+            for (vertices, probes) in [(line, [CGPoint(x: 40, y: 48), CGPoint(x: 80, y: 48), CGPoint(x: 120, y: 48)]),
+                                       (circle, [circle[0], circle[16], circle[32], circle[48]]),
+                                       (square, [CGPoint(x: 60, y: 20), CGPoint(x: 90, y: 50)]),
+                                       (triangle, [CGPoint(x: 105, y: 50), CGPoint(x: 80, y: 85)])] {
+                let stroke = try XCTUnwrap(HeldPencilInk.stroke(vertices, ink: PKInk(.fountainPen, color: color),
+                    diameter: width, force: 0.15, azimuth: 0.8, altitude: 0.65))
+                var layer = InkLayer()
+                layer.setDrawing(PKDrawing(strokes: [stroke]))
+                let data = try JSONEncoder().encode(layer)
+                let stored = try JSONDecoder().decode(InkLayer.self, from: data)
+                let restored = try stored.decodedDrawing()
+                XCTAssertEqual(restored.strokes.count, 1)
+                let savedStroke = try XCTUnwrap(restored.strokes.first)
+                XCTAssertEqual(savedStroke.ink.inkType, .fountainPen)
+                if vertices == line {
+                    let outline = try XCTUnwrap(savedStroke.mask)
+                    XCTAssertEqual(outline.bounds.height, width, accuracy: 0.1)
+                }
+                let image = try XCTUnwrap(restored.image(from: box, scale: 2).cgImage)
+                let rowBytes = image.width * 4
+                let bitmap = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height,
+                    bitsPerComponent: 8, bytesPerRow: rowBytes, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
+                bitmap.setFillColor(UIColor.white.cgColor)
+                bitmap.fill(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+                bitmap.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+                let pixels = try XCTUnwrap(bitmap.data).assumingMemoryBound(to: UInt8.self)
+                for probe in probes {
+                    let x = Int(probe.x * 2), y = Int(probe.y * 2)
+                    let hasInk = ((y - 5)...(y + 5)).contains { row in
+                        ((x - 5)...(x + 5)).contains { column in
+                            let offset = row * rowBytes + 4 * column
+                            return Int(pixels[offset + 2]) - Int(pixels[offset]) > 30
+                        }
+                    }
+                    XCTAssertTrue(hasInk, "Missing fountain ink at " + String(describing: probe) + " with width " + String(describing: width))
+                }
+            }
         }
     }
 

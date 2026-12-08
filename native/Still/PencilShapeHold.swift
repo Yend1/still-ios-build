@@ -92,7 +92,10 @@ enum HeldPencilInk {
                        force: CGFloat = 0.5, azimuth: CGFloat = 0, altitude: CGFloat = .pi / 2) -> PKStroke? {
         guard let first = vertices.first, vertices.count >= 2, diameter.isFinite, diameter > 0 else { return nil }
         var controls: [PKStrokePoint] = []
-        let size = CGSize(width: diameter, height: diameter)
+        // The fountain renderer can paint a 1.5-point control entirely transparent.
+        // Use a visible stamp and clip it to the exact outline the Pencil preview showed.
+        let stampDiameter = ink.inkType == .fountainPen ? max(5, diameter + 2) : diameter
+        let size = CGSize(width: stampDiameter, height: stampDiameter)
         func append(_ point: CGPoint) {
             controls.append(PKStrokePoint(location: point, timeOffset: Double(controls.count) / 240,
                 size: size, opacity: 1, force: force, azimuth: azimuth, altitude: altitude))
@@ -109,7 +112,14 @@ enum HeldPencilInk {
             // Repeated corner controls pin the PencilKit spline at a square or triangle vertex.
             if vertices.count <= 5 { append(b); append(b) }
         }
-        return PKStroke(ink: ink, path: PKStrokePath(controlPoints: controls, creationDate: Date()))
+        let path = PKStrokePath(controlPoints: controls, creationDate: Date())
+        if ink.inkType == .fountainPen {
+            let centerline = CGMutablePath()
+            centerline.addLines(between: vertices)
+            let outline = centerline.copy(strokingWithWidth: diameter, lineCap: .round, lineJoin: .round, miterLimit: 1)
+            return PKStroke(ink: ink, path: path, transform: .identity, mask: UIBezierPath(cgPath: outline))
+        }
+        return PKStroke(ink: ink, path: path)
     }
 }
 
