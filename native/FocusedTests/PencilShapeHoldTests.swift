@@ -224,11 +224,12 @@ final class PencilShapeHoldTests: XCTestCase {
             let bounds = stroke.renderBounds.integral
             XCTAssertFalse(bounds.isEmpty)
             let image = try XCTUnwrap(PKDrawing(strokes: [stroke]).image(from: bounds, scale: 2).cgImage)
-            let mask = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height,
-                bitsPerComponent: 8, bytesPerRow: image.width, space: nil, bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue))
-            mask.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-            let pixels = try XCTUnwrap(mask.data).assumingMemoryBound(to: UInt8.self)
-            XCTAssertTrue(UnsafeBufferPointer(start: pixels, count: image.width * image.height).contains { $0 > 0 })
+            let bitmap = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height,
+                bitsPerComponent: 8, bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
+            bitmap.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            let pixels = try XCTUnwrap(bitmap.data).assumingMemoryBound(to: UInt8.self)
+            XCTAssertTrue(stride(from: 3, to: image.width * image.height * 4, by: 4).contains { pixels[$0] > 0 })
         }
     }
 
