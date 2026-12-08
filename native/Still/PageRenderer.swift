@@ -369,8 +369,8 @@ enum PageRenderer {
         let rotated = abs(Int(cg.rotationAngle)) % 180 == 90
         let size = rotated ? CGSize(width: crop.height, height: crop.width) : crop.size
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
-              abs(size.width / size.height - page.canvas.size.width / page.canvas.size.height) < 0.00001 else { return page.canvas.rect }
-        return CGRect(origin: .zero, size: size)
+              abs(size.width / size.height - page.sourceCanvas.aspectRatio) < 0.00001 else { return page.canvas.rect }
+        return CGRect(x: 0, y: 0, width: size.width, height: size.height * (page.canvas.height / page.sourceCanvas.height))
     }
 
     static func pdf(book: Notebook, assets: URL, warm: Bool) throws -> URL {

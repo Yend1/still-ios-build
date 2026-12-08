@@ -1,5 +1,6 @@
 import XCTest
 import PencilKit
+import PDFKit
 import UIKit
 @testable import Still
 
@@ -75,16 +76,23 @@ final class ImportedWritingExtentTests: XCTestCase {
         page.layers[0].setDrawing(PKDrawing(strokes: [ink]))
         let png = PageRenderer.image(page: page, assets: assets, scale: 1)
         let cg = try XCTUnwrap(png.cgImage)
-        let ctx = try XCTUnwrap(CGContext(data: nil, width: cg.width, height: cg.height, bitsPerComponent: 8,
-            bytesPerRow: cg.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+        // Normalize the renderer's Retina bitmap to one sample per paper point.
+        let width = Int(png.size.width), height = Int(png.size.height)
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
         ctx.draw(cg, in: page.canvas.rect)
         let bytes = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
-        func component(_ y: Int, _ channel: Int) -> Int { Int(bytes[(y * cg.width + 115) * 4 + channel]) }
+        func component(_ y: Int, _ channel: Int) -> Int { Int(bytes[(y * width + 115) * 4 + channel]) }
         XCTAssertGreaterThan(component(105, 0) - component(105, 2), 100)
         XCTAssertGreaterThan(component(1000, 2) - component(1000, 0), 100)
         XCTAssertEqual(png.size, page.canvas.size)
         var book = Notebook()
+        book.pages = [page]
+        let exported = try PageRenderer.pdf(book: book, assets: assets, warm: true)
+        defer { try? FileManager.default.removeItem(at: exported) }
+        let pdf = try XCTUnwrap(PDFDocument(url: exported))
+        XCTAssertEqual(try XCTUnwrap(pdf.page(at: 0)).bounds(for: .mediaBox).size, page.canvas.size)
         book.sourceArchive = "source.stillremarkable"
         XCTAssertTrue(book.usesImportedWritingPaper(page))
         XCTAssertFalse(book.usesImportedWritingPaper(.devicePaper()))
