@@ -3,6 +3,15 @@ import XCTest
 @testable import Still
 
 final class FountainSoundTests: XCTestCase {
+    func testPresetAttenuatesLouderMediaAndRespectsQuietAndMute() {
+        let target = 0.5
+        XCTAssertEqual(FountainVolume.gain(target: target, reference: 0.5, output: 1), 0.25)
+        XCTAssertEqual(FountainVolume.gain(target: target, reference: 0.5, output: 0.5), 0.5)
+        XCTAssertEqual(FountainVolume.gain(target: target, reference: 0.5, output: 0.125), 0.5)
+        XCTAssertEqual(FountainVolume.gain(target: target, reference: 0.5, output: 0), 0)
+        XCTAssertEqual(FountainVolume.gain(target: 0, reference: 0.5, output: 1), 0)
+    }
+
     func testMovementControlsSoundAndRestIsSilent() {
         func stroke(_ distance: CGFloat, _ force: CGFloat = 0.4, _ across: CGFloat = 0) -> NibMotion {
             NibMotion(distance: distance, elapsed: 0.01, force: force, tilt: 0.65, acrossNib: across)

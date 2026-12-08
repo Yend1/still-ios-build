@@ -10,6 +10,7 @@ struct SettingsView: View {
     @ObservedObject var store: NotebookStore
     @Environment(\.dismiss) private var dismiss
     @AppStorage(FountainPlayback.setting) private var fountainSound = false
+    @AppStorage(FountainVolume.key) private var fountainVolume = FountainVolume.defaultTarget
     @State private var share: SharedFile?
     @State private var exportingBackup = false
     @State private var importKind: NotebookImportKind?
@@ -34,6 +35,18 @@ struct SettingsView: View {
                 }
                 Section("Experimental") {
                     Toggle("Fountain pen sound", isOn: $fountainSound)
+                    if fountainSound {
+                        VStack(alignment: .leading) {
+                            LabeledContent("Pen volume") { Text(fountainVolume, format: .percent) }
+                            Slider(value: $fountainVolume, in: 0...1, step: 0.05)
+                                .accessibilityLabel("Pen volume")
+                                .onChange(of: fountainVolume) { _, _ in FountainPlayback.shared.calibrateVolume() }
+                        }
+                        Button("Preview pen stroke", systemImage: "speaker.wave.2") {
+                            FountainPlayback.shared.preview()
+                        }
+                        .onDisappear { FountainPlayback.shared.cancelPreview() }
+                    }
                 }
                 PaperDisplaySettingsSection()
                 Section("Privacy") {

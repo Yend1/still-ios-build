@@ -1,5 +1,5 @@
 name: Build and test Still
-run-name: Still Build 45
+run-name: Still Build 46
 on:
   workflow_dispatch:
     inputs:
@@ -31,13 +31,13 @@ jobs:
         run: |
           bash scripts/build-ios-device.sh
           mkdir -p dist
-          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-45-unsigned.ipa
+          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-46-unsigned.ipa
           cp native/build/device.*/device-build.json dist/
-          unzip -tq dist/Still-Build-45-unsigned.ipa
-          cd dist && shasum -a 256 Still-Build-45-unsigned.ipa > SHA256SUMS.txt
+          unzip -tq dist/Still-Build-46-unsigned.ipa
+          cd dist && shasum -a 256 Still-Build-46-unsigned.ipa > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Still-Build-45
+          name: Still-Build-46
           path: dist/
           if-no-files-found: error
           retention-days: 3
