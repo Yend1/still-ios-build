@@ -46,7 +46,7 @@ struct LibraryView: View {
     @State private var captureFlow = ClosedCaptureFlow(returnsWhenOpened: false)
     @State private var search = ""
     @FocusState private var searchFocused: Bool
-    @State private var section = LibraryCollection.all
+    @State private var section = LibraryCollection.folders(nil)
     @AppStorage("still.librarySort") private var sort = NotebookSort.modified
     @AppStorage("still.libraryLayout") private var layout = LibraryLayout.large
     @State private var showsLibraryOptions = false

@@ -159,6 +159,9 @@ import XCTest
     func testOpenColdLaunchShowsLibrary() {
         let start = ProcessInfo.processInfo.systemUptime
         let app = launch(posture: "flat")
+        waitForHittable(app.buttons["folder-root"], in: app)
+        tapButton("collection-all", in: app)
+        XCTAssertFalse(app.buttons["folder-root"].exists)
         tapButton("Open Index", in: app)
         waitForHittable(app.buttons["Show tools"], in: app)
         print(String(format: "STILL_LAUNCH_TO_OPEN_EDITOR_SECONDS %.3f (includes XCTest launch and tap)", ProcessInfo.processInfo.systemUptime - start))

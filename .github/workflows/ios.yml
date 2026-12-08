@@ -84,6 +84,7 @@ jobs:
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testBookAndBackupCopiedFromFilesImportWithOneTap)
           elif [[ "${{ inputs.task }}" == desk-text-* ]]; then
             test_args+=(-only-testing:StillFocusedTests/PencilShapeHoldTests -only-testing:StillFocusedTests/HeldInkShapeTests
+                       -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testOpenColdLaunchShowsLibrary
                        -only-testing:StillFocusedTests/PositionedTextTests -only-testing:StillFocusedTests/AreaRecognitionTests
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testDoubleTapConvertedWordAfterMovingIt)
           elif [[ "${{ inputs.task }}" == desk-tools-* ]]; then
