@@ -41,7 +41,7 @@ struct PageGeometry: Codable, Equatable {
         return max(0, fillWidth ? widthScale : min(widthScale, viewport.height / size.height))
     }
 
-    func importedEditingScale(in viewport: CGSize) -> CGFloat {
+    func notebookEditingScale(in viewport: CGSize) -> CGFloat {
         // For unusually wide originals the allocation limit may preclude extending
         // the paper far enough. In that case the editor can pan the original.
         max(fitScale(in: viewport, fillWidth: true), viewport.height / size.height)
@@ -49,7 +49,7 @@ struct PageGeometry: Codable, Equatable {
 
     /// Matches a newly opened notebook page. Tall paper starts at its top edge in landscape.
     func initialDisplayFrame(in viewport: CGSize, fillWidth: Bool = false) -> CGRect {
-        let zoom = fillWidth ? importedEditingScale(in: viewport) : fitScale(in: viewport, fillWidth: viewport.width > viewport.height)
+        let zoom = fillWidth ? notebookEditingScale(in: viewport) : fitScale(in: viewport, fillWidth: viewport.width > viewport.height)
         let width = size.width * zoom, height = size.height * zoom
         return CGRect(x: max(0, (viewport.width - width) / 2), y: max(0, (viewport.height - height) / 2),
                       width: width, height: height)
@@ -98,10 +98,15 @@ extension NotePage {
 }
 
 extension Notebook {
-    func usesImportedWritingPaper(_ page: NotePage) -> Bool {
-        page.sizing == nil && page.geometry?.shredBackdrop == nil &&
-            (page.writingHeight != nil || page.referenceArtwork != nil ||
-             page.originalTemplateVisible != nil || sourceArchive?.lowercased().hasSuffix(".stillremarkable") == true)
+    func usesNotebookWritingViewport(_ page: NotePage) -> Bool {
+        guard kind != .quickNote, page.geometry?.shredBackdrop == nil else { return false }
+        // Empty device paper must first acquire its own coordinate system. Once
+        // it has content or dimensions, its origin stays fixed across rotation.
+        if page.sizing == .device { return !page.canAdoptViewport }
+        if page.writingHeight != nil || page.referenceArtwork != nil || page.originalTemplateVisible != nil { return true }
+        // Standalone PDF imports retain their document framing. Older restored
+        // notebook sheets can have a PDF backdrop without a source archive.
+        return page.pdf == nil || sourceArchive?.lowercased().hasSuffix(".pdf") != true
     }
 }
 

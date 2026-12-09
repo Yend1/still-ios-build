@@ -8,8 +8,8 @@ settings:
     SWIFT_VERSION: '5.0'
     TARGETED_DEVICE_FAMILY: '1,2'
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: '0.1.50'
-    CURRENT_PROJECT_VERSION: '50'
+    MARKETING_VERSION: '0.1.51'
+    CURRENT_PROJECT_VERSION: '51'
 targets:
   Still:
     type: application

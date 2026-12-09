@@ -1357,11 +1357,11 @@ struct CurlBook: UIViewControllerRepresentable {
         }
         // Keep source coordinates fixed. Extra space is previewed during layout and
         // becomes part of the saved page on the first editing gesture.
-        private func measureImportedPaper(in viewport: CGSize) -> Bool {
+        private func measureWritingExtent(in viewport: CGSize) -> Bool {
             var root = hosting.rootView
             guard root.placementID == nil, let book = root.store.notebook(root.bookID),
                   let page = book.pages.first(where: { $0.id == pageID }),
-                  book.usesImportedWritingPaper(page) else { return false }
+                  book.usesNotebookWritingViewport(page) else { return false }
             let height = root.session.readOnly ? nil : page.writingHeightToFill(viewport)
             if root.measuredWritingHeight != height {
                 root.measuredWritingHeight = height
@@ -1411,13 +1411,13 @@ struct CurlBook: UIViewControllerRepresentable {
             super.viewDidLayoutSubviews()
             guard scroll.bounds.width > 0, scroll.bounds.height > 0 else { return }
             let viewport = scroll.bounds.size
-            let importedWriting = measureImportedPaper(in: viewport)
-            if !importedWriting { measurePaper(in: viewport) }
-            let widthFit = importedWriting || (allowsLandscapeWidthFit && viewport.width > viewport.height)
+            let fillsWritingViewport = measureWritingExtent(in: viewport)
+            if !fillsWritingViewport { measurePaper(in: viewport) }
+            let widthFit = fillsWritingViewport || (allowsLandscapeWidthFit && viewport.width > viewport.height)
             let presentationChanged = previousWidthFit != widthFit || (!allowsLandscapeWidthFit && previousViewport != viewport)
             previousViewport = viewport
-            let fit = importedWriting ? canvasGeometry.importedEditingScale(in: viewport) : canvasGeometry.fitScale(in: viewport, fillWidth: widthFit)
-            let fullPageScale = importedWriting ? fit : canvasGeometry.fitScale(in: viewport)
+            let fit = fillsWritingViewport ? canvasGeometry.notebookEditingScale(in: viewport) : canvasGeometry.fitScale(in: viewport, fillWidth: widthFit)
+            let fullPageScale = fillsWritingViewport ? fit : canvasGeometry.fitScale(in: viewport)
             if presentationChanged || abs(fit - previousFit) > 0.001
                 || abs(fullPageScale - scroll.minimumZoomScale) > 0.001 {
                 let relative = previousFit > 0 && !presentationChanged ? scroll.zoomScale / previousFit : 1
@@ -1546,10 +1546,10 @@ struct CurlBook: UIViewControllerRepresentable {
                 sheet.geometry = parent.store.deviceGeometry(bookID: parent.bookID, viewport: viewport)
                 sheet.sizing = .device
             }
-            let importedWriting = !parent.session.readOnly && parent.store.notebook(parent.bookID)?.usesImportedWritingPaper(sheet) == true
-            if importedWriting, let height = sheet.writingHeightToFill(viewport) { sheet.extendWritingHeight(to: height) }
-            let frame = hosts[sheet.id]?.cachedDisplayFrame(for: sheet.canvas, in: viewport, fillWidth: importedWriting)
-                ?? sheet.canvas.initialDisplayFrame(in: viewport, fillWidth: importedWriting)
+            let fillsWritingViewport = !parent.session.readOnly && parent.store.notebook(parent.bookID)?.usesNotebookWritingViewport(sheet) == true
+            if fillsWritingViewport, let height = sheet.writingHeightToFill(viewport) { sheet.extendWritingHeight(to: height) }
+            let frame = hosts[sheet.id]?.cachedDisplayFrame(for: sheet.canvas, in: viewport, fillWidth: fillsWritingViewport)
+                ?? sheet.canvas.initialDisplayFrame(in: viewport, fillWidth: fillsWritingViewport)
             return NotebookTurnPreview(page: sheet, frame: frame, viewport: viewport,
                                        displayScale: controller.view.traitCollection.displayScale, assets: parent.store.assets,
                                        warmPaper: parent.store.library.preferences.warmPaper)

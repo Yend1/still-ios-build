@@ -95,9 +95,16 @@ final class ImportedWritingExtentTests: XCTestCase {
         let pdf = try XCTUnwrap(PDFDocument(url: exported))
         XCTAssertEqual(try XCTUnwrap(pdf.page(at: 0)).bounds(for: .mediaBox).size, page.canvas.size)
         book.sourceArchive = "source.stillremarkable"
-        XCTAssertTrue(book.usesImportedWritingPaper(page))
-        XCTAssertFalse(book.usesImportedWritingPaper(.devicePaper()))
-        XCTAssertFalse(Notebook().usesImportedWritingPaper(NotePage(paper: .blank, pdf: page.pdf, geometry: source)))
+        XCTAssertTrue(book.usesNotebookWritingViewport(page))
+        XCTAssertFalse(book.usesNotebookWritingViewport(.devicePaper()))
+        var pdfBook = Notebook()
+        pdfBook.sourceArchive = "source.pdf"
+        let backedSheet = NotePage(paper: .blank, pdf: page.pdf, geometry: source)
+        XCTAssertFalse(pdfBook.usesNotebookWritingViewport(backedSheet))
+        XCTAssertTrue(Notebook().usesNotebookWritingViewport(backedSheet))
+        var stickyBook = Notebook()
+        stickyBook.kind = .quickNote
+        XCTAssertFalse(stickyBook.usesNotebookWritingViewport(page))
     }
     func testTurningWideDevicePageUprightPaintsStrokeThroughBothPortraitMargins() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
