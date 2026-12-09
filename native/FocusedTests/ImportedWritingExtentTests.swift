@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 import PencilKit
 import PDFKit
@@ -97,5 +98,69 @@ final class ImportedWritingExtentTests: XCTestCase {
         XCTAssertTrue(book.usesImportedWritingPaper(page))
         XCTAssertFalse(book.usesImportedWritingPaper(.devicePaper()))
         XCTAssertFalse(Notebook().usesImportedWritingPaper(NotePage(paper: .blank, pdf: page.pdf, geometry: source)))
+    }
+    func testTurningWideDevicePageUprightPaintsStrokeThroughBothPortraitMargins() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = NotebookStore(root: root, seed: false)
+        let id = store.create(title: "Mixed notebook")
+        let originalGeometry = PageGeometry(width: 768, height: 648)
+        var page = NotePage.devicePaper(.blank)
+        page.geometry = originalGeometry
+        let old = try XCTUnwrap(HeldPencilInk.stroke([CGPoint(x: 45, y: 100), CGPoint(x: 70, y: 100)],
+            ink: PKInk(.pen, color: .black), diameter: 6))
+        page.layers[0].setDrawing(PKDrawing(strokes: [old]))
+        store.edit(id) { $0.sourceArchive = "old.stillremarkable"; $0.pages = [page] }
+        let session = WritingSession()
+        session.tool = .fountain
+        let pager = CurlBook(store: store, session: session, bookID: id, index: .constant(0), animated: false)
+        let outer = UIHostingController(rootView: pager.ignoresSafeArea())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 640, height: 450))
+        window.rootViewController = outer
+        window.isHidden = false
+        defer { window.isHidden = true }
+        func resize(_ width: CGFloat, _ height: CGFloat) async throws {
+            window.frame = CGRect(x: 0, y: 0, width: width, height: height)
+            outer.view.frame = window.bounds
+            outer.view.setNeedsLayout()
+            outer.view.layoutIfNeeded()
+            try await Task.sleep(nanoseconds: 200_000_000)
+            outer.view.layoutIfNeeded()
+        }
+        try await resize(640, 450)
+        try await resize(450, 640)
+        let canvas = try XCTUnwrap(session.canvas)
+        XCTAssertEqual(session.activePageID, page.id)
+        let points = [CGPoint(x: 195, y: 8), CGPoint(x: 195, y: 632)].map { canvas.convert($0, from: outer.view) }
+        for p in points {
+            XCTAssertTrue(canvas.bounds.contains(p), "Portrait writing surface clipped at \(p) within \(canvas.bounds)")
+        }
+        let input = try XCTUnwrap(canvas.delegate)
+        input.canvasViewDidBeginUsingTool?(canvas)
+        let stroke = try XCTUnwrap(HeldPencilInk.stroke(points, ink: PKInk(.pen, color: .blue), diameter: 10))
+        canvas.drawing = PKDrawing(strokes: canvas.drawing.strokes + [stroke])
+        input.canvasViewDidEndUsingTool?(canvas)
+        XCTAssertTrue(store.saveNow())
+        let reopened = NotebookStore(root: root, seed: false)
+        let saved = try XCTUnwrap(reopened.notebook(id)?.pages.first)
+        XCTAssertEqual(saved.layers[0].drawing.strokes.count, 2)
+        XCTAssertEqual(saved.layers[0].drawing.strokes.first?.path.first?.location, old.path.first?.location)
+        XCTAssertEqual(saved.sourceCanvas, originalGeometry)
+        let image = PageRenderer.image(page: saved, assets: reopened.assets, scale: 1)
+        let cg = try XCTUnwrap(image.cgImage)
+        let width = Int(image.size.width), height = Int(image.size.height)
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.draw(cg, in: saved.canvas.rect)
+        let pixels = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+        for t: CGFloat in [0.01, 0.25, 0.5, 0.75, 0.99] {
+            let x = Int(points[0].x), y = Int(points[0].y + (points[1].y - points[0].y) * t)
+            guard (0..<width).contains(x), (0..<height).contains(y) else {
+                XCTFail("Vertical ink fell outside the saved page at \(x), \(y)"); continue
+            }
+            let i = (y * width + x) * 4
+            XCTAssertGreaterThan(Int(pixels[i + 2]) - Int(pixels[i]), 70, "Missing ink at \(x), \(y)")
+        }
     }
 }
