@@ -11,8 +11,7 @@ struct PageAttachment: Identifiable, Codable, Equatable {
 
     var valid: Bool {
         asset.hasSuffix(".stillattachment") &&
-        !asset.dropLast(16).isEmpty &&
-        asset.dropLast(16).allSatisfy { $0.isHexDigit || $0 == "-" } &&
+        UUID(uuidString: String(asset.dropLast(".stillattachment".count))) != nil &&
         Self.safe(name) && center.x.isFinite && center.y.isFinite &&
         (0...1).contains(center.x) && (0...1).contains(center.y) &&
         (waveform?.count ?? 0) <= 96 && (waveform ?? []).allSatisfy { $0.isFinite && (0...1).contains($0) }

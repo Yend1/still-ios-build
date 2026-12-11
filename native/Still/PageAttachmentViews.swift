@@ -73,7 +73,7 @@ struct PageAttachmentsSurface: View {
                             playing: active && player.mode == .playing,
                             progress: active && player.duration > 0 ? player.elapsed / player.duration : 0) }
                     }.allowsHitTesting(false)
-                    AttachmentControl(name: item.name, editable: editable, activate: {
+                    AttachmentControl(name: item.name, value: item.audio ? (active ? player.mode.rawValue : "ready") : "File", editable: editable, activate: {
                         do {
                             if item.audio {
                                 if playingID != item.id {
@@ -125,6 +125,7 @@ protocol AttachmentTouchTarget: AnyObject {}
 
 private struct AttachmentControl: UIViewRepresentable {
     let name: String
+    let value: String
     let editable: Bool
     let activate: () -> Void
     let drag: (CGPoint, UIGestureRecognizer.State) -> Void
@@ -135,6 +136,8 @@ private struct AttachmentControl: UIViewRepresentable {
         view.model = self
         view.pan.isEnabled = editable
         view.accessibilityLabel = name
+        view.accessibilityValue = value
+        view.accessibilityIdentifier = "notebook-page-attachment"
     }
     final class Control: UIView, AttachmentTouchTarget, UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate {
         var model: AttachmentControl?

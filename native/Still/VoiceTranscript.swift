@@ -62,7 +62,7 @@ struct VoiceTranscript: View {
                         Button("Choose another recording") { self.clip = nil; text = ""; issue = nil }
                     }
                 } footer: {
-                    Text("Review the words or trim to an excerpt before placing. The recording stays in Files and recordings.")
+                    Text("Review the words or trim to an excerpt before placing. The recording stays in Recordings.")
                 }
             } else {
                 Section {

@@ -45,6 +45,13 @@ enum FocusedNotebookFixture {
             var firstPage = NotePage.devicePaper(.ruled)
             if shredderLibrary { firstPage.text = "Weekend list\nPick up envelopes\nReturn library books" }
             let backgroundTest = ProcessInfo.processInfo.arguments.contains("--focused-image-background")
+            if let audio = ProcessInfo.processInfo.environment["STILL_TEST_VOICE_WAV"],
+               let bytes = Data(base64Encoded: audio) {
+                do {
+                    let dir = try DeckFiles.directory()
+                    try bytes.write(to: dir.appendingPathComponent("Notebook audio test.wav"), options: .atomic)
+                } catch { store.error = error.localizedDescription }
+            }
             if backgroundTest {
                 firstPage.geometry = .legacy
                 var mark = BallpointStroke(width: 24, color: .red, startTime: 0)

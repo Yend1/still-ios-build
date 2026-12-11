@@ -1,6 +1,47 @@
 import XCTest
 
 @MainActor final class NotebookLaunchJourneyTests: XCTestCase {
+    func testPlaceMoveAndPlayVoiceNote() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--focused-notebook-tests", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["STILL_FOCUSED_RUN"] = UUID().uuidString
+        // Three seconds of mono 8 kHz PCM with a changing amplitude.
+        var wav = Data("RIFF".utf8)
+        func append<T: FixedWidthInteger>(_ n: T) {
+            var value = n.littleEndian
+            withUnsafeBytes(of: &value) { wav.append(contentsOf: $0) }
+        }
+        append(UInt32(48036)); wav.append(Data("WAVEfmt ".utf8)); append(UInt32(16))
+        append(UInt16(1)); append(UInt16(1)); append(UInt32(8000)); append(UInt32(16000))
+        append(UInt16(2)); append(UInt16(16)); wav.append(Data("data".utf8)); append(UInt32(48000))
+        for i in 0..<24000 { append(Int16(i % 256 * 64)) }
+        app.launchEnvironment["STILL_TEST_VOICE_WAV"] = wav.base64EncodedString()
+        app.launch()
+        showTools(in: app)
+        tapButton("editor-voice-note", in: app)
+        // List row labels also contain the recording date.
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Notebook audio test")).firstMatch
+        waitForHittable(row, in: app)
+        row.tap()
+        let placement = app.descendants(matching: .any)["attachment-placement"].firstMatch
+        waitForHittable(placement, in: app)
+        placement.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        let clip = app.buttons["notebook-page-attachment"].firstMatch
+        waitForHittable(clip, in: app)
+        clip.tap()
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'playing'"), object: clip)], timeout: 4), .completed)
+        let y = clip.frame.midY
+        let start = clip.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
+        start.press(forDuration: 0.12, thenDragTo: start.withOffset(CGVector(dx: 15, dy: 75)))
+        XCTAssertGreaterThan(clip.frame.midY, y + 30)
+        showTools(in: app)
+        tapButton("Next page", in: app)
+        tapButton("Previous page", in: app)
+        waitForHittable(clip, in: app)
+        XCTAssertGreaterThan(clip.frame.midY, y + 30)
+    }
+
     func testVoiceRecorderFromBothDesks() {
         defer { XCUIDevice.shared.orientation = .portrait }
         for posture in ["flat", "closed"] {

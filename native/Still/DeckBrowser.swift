@@ -17,7 +17,7 @@ struct DeckBrowser: View {
                 Section("Recordings") { rows(matches) }
             }
             .navigationTitle("Recordings").navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $search, prompt: "Search files")
+            .searchable(text: $search, prompt: "Search recordings")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .alert("Rename file", isPresented: Binding(get: { rename != nil }, set: { if !$0 { rename = nil } }), presenting: rename) { item in
                 TextField("Name", text: $name)

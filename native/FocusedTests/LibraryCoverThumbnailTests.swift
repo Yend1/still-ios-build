@@ -56,6 +56,32 @@ final class LibraryCoverThumbnailTests: XCTestCase {
         XCTAssertEqual(attached.center, item.center)
     }
 
+    @MainActor func testImportFilePlaceMoveAndRestoreWholeNotebook() throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let source = temp.appendingPathComponent("Work.dat")
+        let bytes = Data([24, 15, 36])
+        try bytes.write(to: source)
+        let store = NotebookStore(root: temp.appendingPathComponent("first"), seed: false)
+        let bookID = store.create(title: "Attachment test")
+        let page = try XCTUnwrap(store.notebook(bookID)?.pages.first)
+        let draft = try PendingPageAttachment.prepare(from: source, for: page.id)
+        try store.placeAttachment(draft, in: bookID, on: page.id, at: CGPoint(x: 0.5, y: 0.4), canvas: page.canvas.size)
+        let target = CGPoint(x: 0.55, y: 0.73)
+        store.editPage(bookID, page.id) { $0.attachments?[0].center = target }
+        try FileManager.default.removeItem(at: source)
+        let backup = try store.backup()
+        defer { try? FileManager.default.removeItem(at: backup) }
+        let restored = NotebookStore(root: temp.appendingPathComponent("restored"), seed: false)
+        try restored.restore(backup)
+        let item = try XCTUnwrap(restored.library.notebooks.first(where: { $0.title == "Attachment test" })?.pages.first?.attachments?.first)
+        XCTAssertEqual(item.center, target)
+        XCTAssertNotEqual(item.asset, draft.item.asset)
+        let opened = try OpenPageAttachment(item, assets: restored.assets)
+        XCTAssertEqual(try Data(contentsOf: opened.file), bytes)
+    }
+
     func testFilterWritesOnlyPaddedAudioAndLeavesSourceIntact() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

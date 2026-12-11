@@ -84,7 +84,8 @@ jobs:
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testBookAndBackupCopiedFromFilesImportWithOneTap)
           elif [[ "${{ inputs.task }}" == desk-voice-* ]]; then
           test_args+=(-only-testing:StillFocusedTests/LibraryCoverThumbnailTests -only-testing:StillFocusedTests/PositionedTextTests
-                     -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testVoiceRecorderFromBothDesks)
+                     -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testVoiceRecorderFromBothDesks
+                     -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testPlaceMoveAndPlayVoiceNote)
           elif [[ "${{ inputs.task }}" == desk-import-update ]]; then
             test_args+=(-only-testing:StillFocusedTests/ImportedWritingExtentTests
                        -only-testing:StillFocusedTests/PencilShapeHoldTests)
