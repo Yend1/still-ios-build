@@ -2,13 +2,15 @@ import SwiftUI
 import UIKit
 
 @MainActor final class DeckFeedback: ObservableObject {
+    var enabled = true
     private let latch = UIImpactFeedbackGenerator(style: .heavy)
     private let spring = UIImpactFeedbackGenerator(style: .rigid)
     private var lastTick = -1.0
-    func prime() { latch.prepare(); spring.prepare() }
-    func push() { latch.impactOccurred(intensity: 1); spring.prepare() }
-    func release() { spring.impactOccurred(intensity: 0.68); latch.prepare() }
+    func prime() { guard enabled else { return }; latch.prepare(); spring.prepare() }
+    func push() { guard enabled else { return }; latch.impactOccurred(intensity: 1); spring.prepare() }
+    func release() { guard enabled else { return }; spring.impactOccurred(intensity: 0.68); latch.prepare() }
     func tick(end: Bool = false, reel: Bool = false) {
+        guard enabled else { return }
         let now = ProcessInfo.processInfo.systemUptime
         guard end || now - lastTick >= (reel ? 0.065 : 0.026) else { return }
         lastTick = now

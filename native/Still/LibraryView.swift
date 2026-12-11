@@ -390,7 +390,7 @@ struct LibraryView: View {
             .fullScreenCover(isPresented: $showBooks) { BookshelfView(pendingFiles: $pendingBookFiles) }
             .fullScreenCover(isPresented: $showShredder) { ShredderScreen(store: store) }
             .fullScreenCover(isPresented: $showVoice) {
-                VoiceNotes(initiallyClosed: captureFlow.lastStatus == .closed, showFiles: openFiles)
+                VoiceNotes(initiallyClosed: captureFlow.lastStatus == .closed, showFiles: openFiles, haptics: store.library.preferences.haptics)
             }
             .sheet(item: $share) { ActivitySheet(items: [$0.url]) }
             .sheet(item: $originalLayerRecovery) { book in

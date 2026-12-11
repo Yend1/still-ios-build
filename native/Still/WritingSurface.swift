@@ -164,6 +164,8 @@ import UIKit.UIGestureRecognizerSubclass
     @Published var selectionRecognition: SelectionRecognitionRequest?
     @Published var stickyShelf: StickyShelfState = .closed
     @Published var pageLinkPlacement: PageLinkPlacement?
+    @Published var transcriptPlacement: TranscriptPlacement?
+    var placingOnPage: Bool { pageLinkPlacement != nil || transcriptPlacement != nil }
     @Published var isWriting = false { didSet {
         traceInputState("writing")
         if !isWriting { applyRememberedWidth(); if !isTurning { applyRememberedDensity() } }
@@ -896,7 +898,7 @@ struct NotebookPageView: View {
             (layer.textBlocks ?? []).map { PageTextItem(layerID: layer.id, locked: layer.locked, opacity: layer.opacity, block: $0) }
         }
         return PageTextSurface(items: items, editable: !session.readOnly && !session.isTurning && !session.isWriting
-            && !session.stickyShelf.isOpen && session.pageLinkPlacement == nil,
+            && !session.stickyShelf.isOpen && !session.placingOnPage,
             selectedID: session.selectedTextBlockID, select: { id in
                 if session.selectedTextBlockID != id { session.selectedTextBlockID = id }
             }, claim: { layer in
@@ -917,6 +919,27 @@ struct NotebookPageView: View {
             store?.commitSelection(bookID: bookID, pageID: pageID, placementID: placementID, original: old, replacement: new) ?? false
         }
     }
+    private func placeTranscript(_ draft: TranscriptPlacement, on page: NotePage, layer: InkLayer, at point: CGPoint) {
+        guard session.transcriptPlacement == draft, !session.readOnly,
+              session.canReceiveInput(pageID: pageID, hostID: hostID),
+              !layer.locked, layer.visible, layer.opacity > 0,
+              session.claim(pageID: pageID, hostID: hostID, layerID: layer.id) else {
+            store.error = "Choose a visible, unlocked layer to place text."
+            return
+        }
+        let block = draft.block(at: point, canvas: page.canvas.size)
+        var changed = layer
+        changed.textBlocks = (layer.textBlocks ?? []) + [block]
+        guard session.commitInk(pageID: pageID, before: layer, after: changed, save: { [weak store, bookID, pageID] old, new in
+            store?.commitSelection(bookID: bookID, pageID: pageID, placementID: nil, original: old, replacement: new) ?? false
+        }) else {
+            store.error = "The page changed. Tap the page to try again."
+            return
+        }
+        session.transcriptPlacement = nil
+        session.selectedTextBlockID = block.id
+    }
+
     private func upperInk(_ layer: InkLayer, page: NotePage) -> some View {
         Canvas { context, _ in
             context.withCGContext { cg in
@@ -1075,7 +1098,12 @@ struct NotebookPageView: View {
                                 guard session.canReceiveInput(pageID: pageID, hostID: hostID), !session.isWriting else { return }
                                 session.followPageLink(from: pageID, to: NotebookDestination(id: link.targetNotebookID, pageID: link.targetPageID))
                             }
-                            .allowsHitTesting(session.pageLinkPlacement == nil && !session.isTurning)
+                            .allowsHitTesting(!session.placingOnPage && !session.isTurning)
+                        }
+                        if let draft = session.transcriptPlacement, !session.readOnly {
+                            PageLinkPlacementSurface(activeLeaf: session.isActive(pageID: pageID, hostID: hostID), pageID: pageID, transcript: true) { point in
+                                placeTranscript(draft, on: page, layer: selected, at: point)
+                            }
                         }
                         if let placement = session.pageLinkPlacement, !session.readOnly {
                             PageLinkPlacementSurface(activeLeaf: session.isActive(pageID: pageID, hostID: hostID), pageID: pageID) { point in
@@ -1698,9 +1726,9 @@ struct CurlBook: UIViewControllerRepresentable {
         }
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard touch.type == .direct, let view = gestureRecognizer.view else { return false }
-            let stopped = transitioning || parent.spread || parent.session.isWriting || parent.session.stickyShelf.isOpen || parent.session.pageLinkPlacement != nil
+            let stopped = transitioning || parent.spread || parent.session.isWriting || parent.session.stickyShelf.isOpen || parent.session.placingOnPage
             if stopped {
-                if parent.stickyPeel != nil { parent.session.recordCoverInput("blocked turn:\(transitioning) spread:\(parent.spread) ink:\(parent.session.isWriting) shelf:\(parent.session.stickyShelf.isOpen) link:\(parent.session.pageLinkPlacement != nil)") }
+                if parent.stickyPeel != nil { parent.session.recordCoverInput("blocked turn:\(transitioning) spread:\(parent.spread) ink:\(parent.session.isWriting) shelf:\(parent.session.stickyShelf.isOpen) link:\(parent.session.placingOnPage)") }
                 return false
             }
             if parent.stickyPeel != nil {
@@ -1750,7 +1778,7 @@ struct CurlBook: UIViewControllerRepresentable {
         }
         func configureInput(_ controller: UIPageViewController) {
             guard !transitioning else { return }
-            let canTurn = !parent.spread && !parent.session.isWriting && !parent.session.stickyShelf.isOpen && parent.session.pageLinkPlacement == nil
+            let canTurn = !parent.spread && !parent.session.isWriting && !parent.session.stickyShelf.isOpen && !parent.session.placingOnPage
             // Gesture-driven turns own their complete interaction; UIKit still
             // provides the programmatic toolbar turns.
             controller.dataSource = nil

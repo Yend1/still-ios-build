@@ -100,7 +100,7 @@ enum NotebookToolbarTool: Equatable {
     @State private var placedNoteTarget: PlacedNoteTarget?
     @State private var editingStickyLayer: PlacedNoteTarget?
     @State private var deletingStickyLayer: PlacedNoteTarget?
-    enum Panel: String, Identifiable { case tools, paper, layers, pages, text, details, contents, search, bookmarks, conversion, quickNotes, placeQuickNote, pageLinks, rain; var id: String { rawValue } }
+    enum Panel: String, Identifiable { case tools, paper, layers, pages, text, details, contents, search, bookmarks, conversion, quickNotes, placeQuickNote, pageLinks, rain, transcript; var id: String { rawValue } }
     private var book: Notebook? { store.notebook(bookID) }
     private var pageIDs: [UUID] { book?.pages.map(\.id) ?? [] }
     private var page: NotePage? { guard let b = book, b.pages.indices.contains(index) else { return nil }; return b.pages[index] }
@@ -172,11 +172,11 @@ enum NotebookToolbarTool: Equatable {
                     StickyShelf(store: store, session: session)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 }
-                if session.pageLinkPlacement != nil {
+                if session.placingOnPage {
                     HStack {
-                        Image(systemName: "link")
-                        Text("Tap the page to place the link")
-                        Button("Cancel") { session.pageLinkPlacement = nil }
+                        Image(systemName: session.transcriptPlacement == nil ? "link" : "waveform")
+                        Text(session.transcriptPlacement == nil ? "Tap the page to place the link" : "Tap to place the transcript")
+                        Button("Cancel") { session.pageLinkPlacement = nil; session.transcriptPlacement = nil }
                     }
                     .font(.callout).padding(12)
                     .background(.regularMaterial, in: Capsule())
@@ -198,7 +198,7 @@ enum NotebookToolbarTool: Equatable {
         }
         .background(Palette.paper).foregroundStyle(Palette.ink)
         .overlay(alignment: .bottomLeading) {
-            if let returnFromLink, !session.stickyShelf.isOpen && session.pageLinkPlacement == nil && toolPalette == nil {
+            if let returnFromLink, !session.stickyShelf.isOpen && !session.placingOnPage && toolPalette == nil {
                 Button(action: returnFromLink) {
                     Label("Back", systemImage: "chevron.backward").font(.subheadline.weight(.medium))
                         .padding(.horizontal, 12).frame(minHeight: 44)
@@ -271,6 +271,7 @@ enum NotebookToolbarTool: Equatable {
         editorLifecycle
         .onChange(of: index) { _, value in
             if let placement = session.pageLinkPlacement, placement.sourcePageID != page?.id { session.pageLinkPlacement = nil }
+            if let placement = session.transcriptPlacement, placement.sourcePageID != page?.id { session.transcriptPlacement = nil }
             spreadNavigation.reconcile(current: page?.id, pages: pageIDs)
             store.rememberPage(bookID, index: value)
         }
@@ -350,7 +351,7 @@ enum NotebookToolbarTool: Equatable {
                 panelContent(item)
                     .navigationTitle(panelTitle(item)).navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { panel = nil } } }
-            }.presentationDetents([.tools, .layers, .pages, .text, .conversion, .quickNotes, .placeQuickNote, .pageLinks].contains(item) ? [.large] : [.medium, .large]).presentationDragIndicator(.visible)
+            }.presentationDetents([.tools, .layers, .pages, .text, .conversion, .quickNotes, .placeQuickNote, .pageLinks, .transcript].contains(item) ? [.large] : [.medium, .large]).presentationDragIndicator(.visible)
         }
     }
 
@@ -358,6 +359,13 @@ enum NotebookToolbarTool: Equatable {
         switch item {
         case .rain:
             NotebookRainSettings()
+        case .transcript:
+            if let page {
+                VoiceTranscript(haptics: store.library.preferences.haptics) { text in
+                    session.transcriptPlacement = TranscriptPlacement(sourcePageID: page.id, text: text)
+                    panel = nil
+                }.disabled(session.readOnly)
+            }
         case .pageLinks:
             if let page {
                 PageLinkPicker(store: store, sourceBookID: bookID, sourcePageID: page.id) { placement in
@@ -687,9 +695,9 @@ enum NotebookToolbarTool: Equatable {
                 })
             .position(x: layout.button.x, y: layout.button.y)
             .disabled(session.isWriting || session.isTurning || recognizing)
-            .opacity(session.stickyShelf.isOpen || session.pageLinkPlacement != nil ? 0 : 1)
-            .allowsHitTesting(!session.stickyShelf.isOpen && session.pageLinkPlacement == nil)
-            .accessibilityHidden(session.stickyShelf.isOpen || session.pageLinkPlacement != nil)
+            .opacity(session.stickyShelf.isOpen || session.placingOnPage ? 0 : 1)
+            .allowsHitTesting(!session.stickyShelf.isOpen && !session.placingOnPage)
+            .accessibilityHidden(session.stickyShelf.isOpen || session.placingOnPage)
             if toolPalette == .pens {
                 let compact = size.height < 440
                 PenPalette(session: session, compact: compact, close: { toolPalette = nil }) {
@@ -807,6 +815,8 @@ enum NotebookToolbarTool: Equatable {
                 }
                 .accessibilityIdentifier("editor-shredder-menu")
                 if book?.kind != .quickNote {
+                    Button("Insert voice note as text", systemImage: "waveform") { panel = .transcript }
+                        .disabled(session.readOnly)
                     Button("Page links", systemImage: "link") { panel = .pageLinks }
                         .accessibilityIdentifier("editor-page-links").disabled(session.readOnly)
                 }
@@ -884,6 +894,7 @@ enum NotebookToolbarTool: Equatable {
         case .quickNotes: return "Quick notes on this page"
         case .placeQuickNote: return "Place quick note"
         case .pageLinks: return "Page links"
+        case .transcript: return "Insert voice note as text"
         }
     }
     private func openPage(_ pageID: UUID) { if let target = book?.pages.firstIndex(where: { $0.id == pageID }) { index = target } }
@@ -907,7 +918,7 @@ enum NotebookToolbarTool: Equatable {
     private var navigationBusy: Bool {
         session.isWriting || session.isTurning || recognizing || showShredder || panel != nil || share != nil
             || remarkableSource != nil || importingImage || openedDestination != nil
-            || placedNoteTarget != nil || captureDestination != nil || session.stickyShelf.isOpen || session.pageLinkPlacement != nil
+            || placedNoteTarget != nil || captureDestination != nil || session.stickyShelf.isOpen || session.placingOnPage
     }
     private func applyCaptureTransition() {
         guard stickySlot == nil, automaticCaptureAllowed, !navigationBusy, captureFlow.pending == .capture else { return }

@@ -3,6 +3,30 @@ import UIKit
 @testable import Still
 
 final class LibraryCoverThumbnailTests: XCTestCase {
+    func testFlexPauseFiltering() {
+        var levels = Array(repeating: 120.0, count: 150)
+        XCTAssertTrue(VoiceActivity.regions(levels).isEmpty)
+        levels[17] = 3000
+        XCTAssertTrue(VoiceActivity.regions(levels).isEmpty)
+        for i in 30..<35 { levels[i] = 950 }
+        for i in 100..<107 { levels[i] = 750 }
+        XCTAssertEqual(VoiceActivity.regions(levels), [20..<45, 90..<117])
+        for i in 65..<69 { levels[i] = 600 }
+        XCTAssertEqual(VoiceActivity.regions(levels), [20..<117])
+        XCTAssertEqual(VoiceActivity.regions(Array(repeating: 900, count: 80)), [])
+    }
+
+    func testTranscriptStaysOnPageAndRemainsEditable() {
+        let item = TranscriptPlacement(sourcePageID: UUID(), text: "One more thing")
+        let page = CGSize(width: 740, height: 960)
+        var block = item.block(at: CGPoint(x: 0.94, y: 0.99), canvas: page)
+        XCTAssertTrue(block.valid)
+        XCTAssertLessThanOrEqual(block.frame.maxX, page.width + 0.1)
+        XCTAssertLessThanOrEqual(block.frame.maxY, page.height + 0.1)
+        block.edit("A corrected transcript.")
+        XCTAssertEqual(block.text, "A corrected transcript.")
+    }
+
     func testReelAndDial() {
         XCTAssertEqual(DeckMotion.delta(.pi - 0.1, -.pi + 0.1), 0.2, accuracy: 0.0001)
         XCTAssertEqual(DeckMotion.step(6.55, current: 6), 6)

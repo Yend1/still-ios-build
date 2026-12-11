@@ -217,7 +217,7 @@ struct ClosedStickyStack: View {
         .background(Color(hex: "#EAE5DD").ignoresSafeArea())
         .statusBarHidden()
         .fullScreenCover(isPresented: $voicePresented, onDismiss: { finishReturnIfReady(busy: editorsBusy) }) {
-            VoiceNotes(initiallyClosed: (livePosture ?? initialPosture) == .closed || returnsOnUnfold)
+            VoiceNotes(initiallyClosed: (livePosture ?? initialPosture) == .closed || returnsOnUnfold, haptics: store.library.preferences.haptics)
         }
         .onPreferenceChange(StickyEditorBusyKey.self) { busy in
             editorsBusy = busy

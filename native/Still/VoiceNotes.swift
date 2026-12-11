@@ -5,6 +5,7 @@ import QuickLook
 struct VoiceNotes: View {
     var initiallyClosed: Bool
     var showFiles = false
+    var haptics = true
     @StateObject private var deck = VoiceDeck()
     @StateObject private var feedback = DeckFeedback()
     @Environment(\.dismiss) private var dismiss
@@ -79,6 +80,7 @@ struct VoiceNotes: View {
         .task {
             guard !launched else { return }
             launched = true
+            feedback.enabled = haptics
             feedback.prime()
             browsing = showFiles
             await deck.reload()

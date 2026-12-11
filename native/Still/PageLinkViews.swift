@@ -189,11 +189,17 @@ struct PageLinkActivation: UIViewRepresentable {
 struct PageLinkPlacementSurface: UIViewRepresentable {
     let activeLeaf: Bool
     let pageID: UUID
+    var transcript = false
     let place: (CGPoint) -> Void
     func makeUIView(context: Context) -> Surface { Surface() }
     func updateUIView(_ view: Surface, context: Context) {
         view.place = place
         view.accessibilityIdentifier = activeLeaf ? "page-link-placement" : "page-link-placement-" + pageID.uuidString
+        if transcript {
+            view.accessibilityIdentifier = "transcript-placement-" + pageID.uuidString
+            view.accessibilityLabel = "Place transcript"
+            view.accessibilityHint = "Places editable text on the visible page."
+        }
     }
 
     final class Surface: UIView {
