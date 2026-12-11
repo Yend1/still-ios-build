@@ -591,11 +591,8 @@ enum NotebookToolbarTool: Equatable {
                     let name = value.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !name.isEmpty { store.edit(bookID) { $0.title = name } }
                 }
-                Picker("Cover preview", selection: Binding(
-                    get: { book?.coverPage ?? .lastVisitedPage },
-                    set: { cover in store.edit(bookID) { $0.coverPage = cover } }
-                )) {
-                    ForEach(NotebookCoverPage.allCases) { Text($0.title).tag($0) }
+                if let book {
+                    EditNotebookCover(store: store, book: book)
                 }
                 TextField("Tags, separated by commas", text: $tags).onChange(of: tags) { _, value in store.edit(bookID) { $0.tags = value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } } }
                 Picker("Folder", selection: Binding<UUID?>(get: { book?.folderID }, set: { store.moveNotebook(bookID, to: $0) })) {

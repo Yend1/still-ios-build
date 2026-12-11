@@ -183,8 +183,10 @@ final class NotebookStore: ObservableObject {
         }
     }
 
-    @discardableResult func create(title: String, paper: Paper = .ruled, color: String = "#697560", folder: String? = nil) -> UUID {
+    @discardableResult func create(title: String, paper: Paper = .ruled, color: String = "#697560", folder: String? = nil, coverDesign: NotebookCoverDesign? = nil, coverPage: NotebookCoverPage? = nil) -> UUID {
         var note = Notebook(title: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled notebook" : title, color: color, folder: folder)
+        note.coverDesign = coverDesign
+        note.coverPage = coverPage
         note.folderID = folder.flatMap { addFolder($0) }
         note.folder = note.folderID.map { library.folderPath($0) }
         note.pages = [.devicePaper(paper)]
@@ -479,6 +481,7 @@ final class NotebookStore: ObservableObject {
         for var book in notebookCopies {
             if let folder = book.folderID { guard let mapped = folders[folder] else { throw FolderError.invalid }; book.folderID = mapped }
             if let name = book.sourceArchive { book.sourceArchive = assetsMap[name] }
+            try book.remapCover(assetsMap)
             for index in book.pages.indices {
                 try book.pages[index].remapAssets(assetsMap)
             }
@@ -568,6 +571,7 @@ final class NotebookStore: ObservableObject {
                 book.folderID = mapped
             }
             if let name = book.sourceArchive { book.sourceArchive = mapping[name] }
+            try book.remapCover(mapping)
             for i in book.pages.indices {
                 try book.pages[i].remapAssets(mapping)
             }

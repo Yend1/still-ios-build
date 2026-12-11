@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 import UIKit
 
 enum NotebookImportKind: String, Identifiable {
-    case document, backup, books
+    case document, backup, books, files
     var id: Self { self }
 }
 
@@ -35,7 +35,7 @@ private struct ImportPanel: UIViewControllerRepresentable {
         override func viewDidLoad() {
             super.viewDidLoad()
             view.backgroundColor = .systemBackground
-            guard kind != .document else { return }
+            guard kind != .document && kind != .files else { return }
             let list = StillImportFiles(kind: kind, browse: { [weak self] multiple in
                 self?.browse(multiple: multiple)
             }, finished: { [weak self] urls in self?.finish(urls) })
@@ -49,9 +49,9 @@ private struct ImportPanel: UIViewControllerRepresentable {
 
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
-            if kind == .document && !openedDocumentPicker {
+            if (kind == .document || kind == .files) && !openedDocumentPicker {
                 openedDocumentPicker = true
-                browse(multiple: false)
+                browse(multiple: kind == .files)
             }
         }
 
@@ -88,11 +88,11 @@ private struct ImportPanel: UIViewControllerRepresentable {
         }
 
         func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-            if kind == .document { finish([]) }
+            if kind == .document || kind == .files { finish([]) }
         }
 
         func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-            if kind == .document { finish([]) }
+            if kind == .document || kind == .files { finish([]) }
         }
     }
 }

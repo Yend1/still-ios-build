@@ -1,18 +1,18 @@
 name: Build and test Still
-run-name: Still Build 51
+run-name: Still Build 52
 on:
   workflow_dispatch:
     inputs:
       task:
         description: Build the installer, run the simulator checks, or do both
         type: choice
-        options: [desk-import-update, desk-text-update, desk-text-tests, both, library-update, library-tests, desk-tests, installer, launch-update, tests, reader-tests, ink-update, ink-tests, shred-update, shred-tests, cover-update, cover-tests, cover-pen-update, desk-tools-update, desk-tools-tests, navigation-tests, performance-update, performance-tests, cover-ink-update, cover-ink-tests]
+        options: [desk-voice-update, desk-voice-tests, desk-import-update, desk-text-update, desk-text-tests, both, library-update, library-tests, desk-tests, installer, launch-update, tests, reader-tests, ink-update, ink-tests, shred-update, shred-tests, cover-update, cover-tests, cover-pen-update, desk-tools-update, desk-tools-tests, navigation-tests, performance-update, performance-tests, cover-ink-update, cover-ink-tests]
         default: both
 permissions:
   contents: read
 jobs:
   installer:
-    if: inputs.task == 'desk-import-update' || inputs.task == 'desk-text-update' || inputs.task == 'both' || inputs.task == 'library-update' || inputs.task == 'installer' || inputs.task == 'launch-update' || inputs.task == 'ink-update' || inputs.task == 'shred-update' || inputs.task == 'cover-update' || inputs.task == 'cover-pen-update' || inputs.task == 'desk-tools-update' || inputs.task == 'performance-update' || inputs.task == 'cover-ink-update'
+    if: inputs.task == 'desk-voice-update' || inputs.task == 'desk-import-update' || inputs.task == 'desk-text-update' || inputs.task == 'both' || inputs.task == 'library-update' || inputs.task == 'installer' || inputs.task == 'launch-update' || inputs.task == 'ink-update' || inputs.task == 'shred-update' || inputs.task == 'cover-update' || inputs.task == 'cover-pen-update' || inputs.task == 'desk-tools-update' || inputs.task == 'performance-update' || inputs.task == 'cover-ink-update'
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
@@ -31,13 +31,13 @@ jobs:
         run: |
           bash scripts/build-ios-device.sh
           mkdir -p dist
-          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-51-unsigned.ipa
+          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-52-unsigned.ipa
           cp native/build/device.*/device-build.json dist/
-          unzip -tq dist/Still-Build-51-unsigned.ipa
-          cd dist && shasum -a 256 Still-Build-51-unsigned.ipa > SHA256SUMS.txt
+          unzip -tq dist/Still-Build-52-unsigned.ipa
+          cd dist && shasum -a 256 Still-Build-52-unsigned.ipa > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Still-Build-51
+          name: Still-Build-52
           path: dist/
           if-no-files-found: error
           retention-days: 3
@@ -82,6 +82,9 @@ jobs:
             test_args+=(-only-testing:StillFocusedTests/NotebookPageLinkTests/testExportedNotebookBackupIsSelectableAndRestores
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testTapBackupInFilesRestoresToLibrary
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testBookAndBackupCopiedFromFilesImportWithOneTap)
+          elif [[ "${{ inputs.task }}" == desk-voice-* ]]; then
+          test_args+=(-only-testing:StillFocusedTests/LibraryCoverThumbnailTests -only-testing:StillFocusedTests/PositionedTextTests
+                     -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testVoiceRecorderFromBothDesks)
           elif [[ "${{ inputs.task }}" == desk-import-update ]]; then
             test_args+=(-only-testing:StillFocusedTests/ImportedWritingExtentTests
                        -only-testing:StillFocusedTests/PencilShapeHoldTests)

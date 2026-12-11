@@ -70,6 +70,7 @@ enum SyncSnapshot {
         for index in canonical.notebooks.indices {
             canonical.notebooks[index].lastPage = 0
             canonical.notebooks[index].lastOpenedAt = nil
+            try canonical.notebooks[index].remapCover(mapping)
             if let name = canonical.notebooks[index].sourceArchive {
                 guard let target = mapping[name] else { throw Failure.incomplete }
                 canonical.notebooks[index].sourceArchive = target

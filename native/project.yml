@@ -8,8 +8,8 @@ settings:
     SWIFT_VERSION: '5.0'
     TARGETED_DEVICE_FAMILY: '1,2'
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: '0.1.51'
-    CURRENT_PROJECT_VERSION: '51'
+    MARKETING_VERSION: '0.1.52'
+    CURRENT_PROJECT_VERSION: '52'
 targets:
   Still:
     type: application
@@ -17,6 +17,7 @@ targets:
     info:
       path: GeneratedAppInfo.plist
       properties:
+        NSMicrophoneUsageDescription: Record voice notes when you press Record.
         CFBundleDocumentTypes:
           - CFBundleTypeName: Books and Comics
             CFBundleTypeRole: Viewer

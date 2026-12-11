@@ -54,6 +54,8 @@ struct LibraryView: View {
     @State private var showSettings = false
     @State private var showBooks = false
     @State private var showShredder = false
+    @State private var showVoice = false
+    @State private var openFiles = false
     @Binding var pendingBackups: [URL]
     @State private var backupToConfirm: URL?
     @Binding var pendingBookFiles: [URL]
@@ -122,7 +124,7 @@ struct LibraryView: View {
         opened != nil || showCreate || showSettings || showBooks || showShredder || importKind != nil || restoringBackup || backupToConfirm != nil || restoredNotebooks != nil
             || share != nil || exporting || epubRequest != nil || remarkableRequest != nil || originalLayerRecovery != nil
             || addingFolder || renamingFolder != nil
-            || choosingRecoveryFiles || showingRecoveryFiles
+            || choosingRecoveryFiles || showingRecoveryFiles || showVoice
     }
     private func openAutomaticCapture() {
         guard automaticCaptureAllowed, !captureBusy, pendingBookFiles.isEmpty, pendingBackups.isEmpty, captureFlow.pending == .capture else { return }
@@ -324,8 +326,9 @@ struct LibraryView: View {
             .scrollDismissesKeyboard(.interactively)
             .background(Palette.desk)
             .safeAreaInset(edge: .bottom) {
-                HStack {
+                HStack(spacing: 4) {
                     Menu {
+                        Button("Files and recordings", systemImage: "folder") { openFiles = true; showVoice = true }
                         Button("Import notebook or document", systemImage: "square.and.arrow.down") { importKind = .document }
                         Button("Restore notebook backup", systemImage: "externaldrive.badge.plus") { importKind = .backup }
                         if store.library.notebooks.contains(where: \.hasOriginalLayersToRecover) {
@@ -339,8 +342,20 @@ struct LibraryView: View {
                     Spacer()
                     Button { openStickyNotes(.library) } label: { VStack(spacing: 3) { Image(systemName: "note.text"); Text("Sticky notes").font(.caption2) }.frame(minWidth: 48, minHeight: 48) }.accessibilityLabel("Open sticky pad").accessibilityIdentifier("library-sticky-pad")
                     Spacer()
-                    Button { showCreate = true } label: { Label("New notebook", systemImage: "plus").font(.system(size: 14, weight: .medium)).padding(.horizontal, 23).padding(.vertical, 16).background(Palette.ink, in: Capsule()).foregroundStyle(.white) }
-                }.padding(.horizontal, 24).padding(.vertical, 12).background(Palette.desk.opacity(0.95))
+                    Button { openFiles = false; showVoice = true } label: {
+                        VStack(spacing: 3) { Image(systemName: "mic"); Text("Voice note").font(.caption2) }
+                            .frame(minWidth: 48, minHeight: 48)
+                    }.accessibilityIdentifier("library-voice-note")
+                    Spacer()
+                    Button { showCreate = true } label: {
+                        ViewThatFits(in: .horizontal) {
+                            Label("New notebook", systemImage: "plus").fixedSize()
+                            Label("New", systemImage: "plus").fixedSize()
+                            Image(systemName: "plus")
+                        }.font(.system(size: 14, weight: .medium)).padding(.horizontal, 16).padding(.vertical, 16)
+                            .background(Palette.ink, in: Capsule()).foregroundStyle(.white)
+                    }.accessibilityLabel("New notebook")
+                }.lineLimit(1).minimumScaleFactor(0.78).padding(.horizontal, 14).padding(.vertical, 12).background(Palette.desk.opacity(0.95))
             }
             .toolbar(.hidden, for: .navigationBar)
             .disabled(restoringBackup)
@@ -374,6 +389,9 @@ struct LibraryView: View {
             .sheet(isPresented: $showSettings) { SettingsView(store: store) }
             .fullScreenCover(isPresented: $showBooks) { BookshelfView(pendingFiles: $pendingBookFiles) }
             .fullScreenCover(isPresented: $showShredder) { ShredderScreen(store: store) }
+            .fullScreenCover(isPresented: $showVoice) {
+                VoiceNotes(initiallyClosed: captureFlow.lastStatus == .closed, showFiles: openFiles)
+            }
             .sheet(item: $share) { ActivitySheet(items: [$0.url]) }
             .sheet(item: $originalLayerRecovery) { book in
                 NotebookLayerRecoverySheet(store: store, book: book)
@@ -638,7 +656,10 @@ struct LibraryCoverView: View {
 
     var body: some View {
         let index = book.coverPageIndex
-        if let locked, !locked, book.pages.indices.contains(index) {
+        if locked == false, book.usesCustomCover {
+            CoverView(book: book, assets: assets)
+                .accessibilityHidden(true)
+        } else if let locked, !locked, book.pages.indices.contains(index) {
             LibraryPageThumbnail(bookID: book.id, page: book.pages[index], assets: assets, renderer: renderer)
             .background(Palette.paper)
             .clipShape(RoundedRectangle(cornerRadius: 5))
@@ -659,8 +680,12 @@ struct LibraryCoverView: View {
 
 struct CoverView: View {
     let book: Notebook
+    var assets: URL? = nil
+    var draft: UIImage? = nil
     var body: some View {
         GeometryReader { geo in
+            let w = geo.size.width
+            let design = book.coverDesign ?? NotebookCoverDesign()
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 4).fill(Color(hex: book.color))
                 Canvas { context, size in
@@ -671,17 +696,39 @@ struct CoverView: View {
                         var p = Path(); p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: size.width, y: y)); context.stroke(p, with: .color(.black.opacity(0.045)), lineWidth: 0.5)
                     }
                 }.clipShape(RoundedRectangle(cornerRadius: 4))
-                Rectangle().fill(.black.opacity(0.12)).frame(width: 9)
-                Rectangle().fill(.black.opacity(0.17)).frame(width: 4).offset(x: geo.size.width - 20)
-                VStack(alignment: .leading, spacing: 8) {
-                    Spacer()
-                    Text(book.title).font(.system(size: geo.size.width * 0.13, weight: .regular, design: .serif))
-                    if geo.size.width > 100, !book.subtitle.isEmpty {
-                        Text(book.subtitle).font(.system(size: 8, design: .monospaced)).tracking(1).opacity(0.65)
-                    }
-                    Spacer().frame(height: geo.size.height * 0.09)
-                }.padding(.leading, geo.size.width * 0.14).padding(.trailing, 26).padding(.top, geo.size.height * 0.09).foregroundStyle(Color(hex: "#F3EFDF"))
+                if let draft {
+                    Image(uiImage: draft).resizable().scaledToFill()
+                        .frame(width: w, height: geo.size.height).clipped()
+                } else if let name = design.photo, NotebookCoverDesign.validPhotoName(name), let assets {
+                    NotebookCoverPhoto(url: assets.appendingPathComponent(name))
+                        .frame(width: w, height: geo.size.height).clipped()
+                }
+                LinearGradient(colors: [.black.opacity(0.34), .white.opacity(0.1), .black.opacity(0.18), .clear], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: w * 0.105)
+                if design.paperLabel {
+                    Text(design.displayTitle(book.title))
+                        .font(.system(size: w * 0.115, design: .serif))
+                        .lineLimit(3).minimumScaleFactor(0.58).multilineTextAlignment(.center)
+                        .foregroundStyle(Palette.ink)
+                        .frame(width: w * 0.61, height: geo.size.height * 0.19)
+                        .padding(w * 0.035)
+                        .background(Palette.paper)
+                        .overlay { Rectangle().strokeBorder(Palette.ink.opacity(0.35), lineWidth: 0.6).padding(w * 0.018) }
+                        .shadow(color: .black.opacity(0.18), radius: 1, y: 1)
+                        .position(x: w * 0.53, y: geo.size.height * 0.32)
+                } else if draft == nil && design.photo == nil {
+                    Text(design.displayTitle(book.title))
+                        .font(.system(size: w * 0.13, design: .serif))
+                        .lineLimit(4).minimumScaleFactor(0.52)
+                        .foregroundStyle(book.color.uppercased() == "#C1A979" ? Palette.ink : Palette.paper)
+                        .padding(.horizontal, w * 0.15).padding(.bottom, geo.size.height * 0.12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                }
+                if draft == nil && design.photo == nil {
+                    Rectangle().fill(.black.opacity(0.22)).frame(width: w * 0.031).offset(x: w * 0.90)
+                }
             }
+            .clipShape(RoundedRectangle(cornerRadius: 5))
             .shadow(color: .black.opacity(0.14), radius: 7, x: 3, y: 6)
             .overlay(alignment: .bottom) { Rectangle().fill(Color(hex: "#DDD8CA")).frame(height: 3).padding(.horizontal, 3).offset(y: 2) }
         }
@@ -693,18 +740,30 @@ struct CreateNotebookView: View {
     var onCreate: (UUID) -> Void
     @Environment(\.dismiss) var dismiss
     @State private var title = ""
-    @State private var color = Palette.covers[0]
+    @State private var cover = CoverDraft()
     @State private var paper = Paper.ruled
     var body: some View {
         NavigationStack {
             Form {
                 Section { TextField("Notebook name", text: $title).accessibilityIdentifier("notebook-name"); Picker("Paper", selection: $paper) { ForEach(Paper.allCases) { Text($0.title).tag($0) } } }
-                Section { CoverView(book: Notebook(title: title.isEmpty ? "Untitled notebook" : title, color: color)).frame(width: 150, height: 208).frame(maxWidth: .infinity).padding(.vertical, 22) }.listRowBackground(Color.clear)
-                Section("Cover") { HStack { ForEach(Palette.covers, id: \.self) { hex in Button { color = hex } label: { Circle().fill(Color(hex: hex)).frame(width: 32, height: 32).overlay { if color == hex { Image(systemName: "checkmark").foregroundStyle(.white) } } }.buttonStyle(.plain).accessibilityLabel("Cover \(hex)") } } }
+                NotebookCoverControls(title: title, assets: store.assets, draft: $cover)
             }
             .scrollContentBackground(.hidden).background(Palette.desk)
             .navigationTitle("New notebook").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Create") { let id = store.create(title: title, paper: paper, color: color); dismiss(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { onCreate(id) } }.fontWeight(.semibold) } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Create") {
+                        do {
+                            let design = try cover.persist(in: store.assets)
+                            let id = store.create(title: title, paper: paper, color: cover.color,
+                                                  coverDesign: design, coverPage: cover.page)
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { onCreate(id) }
+                        } catch { cover.failure = error.localizedDescription }
+                    }.fontWeight(.semibold).disabled(cover.loading)
+                }
+            }
         }.presentationDetents([.large])
     }
 }

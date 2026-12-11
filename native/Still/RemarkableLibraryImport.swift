@@ -287,7 +287,7 @@ struct RemarkableLibraryRequest: Identifiable {
 
 extension Library {
     var referencedAssetNames: Set<String> {
-        let live = notebooks.flatMap { $0.pages.flatMap(\.assetNames) + [$0.sourceArchive].compactMap { $0 } }
+        let live = notebooks.flatMap { $0.pages.flatMap(\.assetNames) + [$0.sourceArchive, $0.coverDesign?.photo].compactMap { $0 } }
         return Set(live + (sourceArchives ?? []) + (shredder?.records.flatMap { $0.archivedPages.flatMap(\.assetNames) } ?? []))
     }
 }

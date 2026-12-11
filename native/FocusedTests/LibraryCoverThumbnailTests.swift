@@ -3,6 +3,62 @@ import UIKit
 @testable import Still
 
 final class LibraryCoverThumbnailTests: XCTestCase {
+    func testReelAndDial() {
+        XCTAssertEqual(DeckMotion.delta(.pi - 0.1, -.pi + 0.1), 0.2, accuracy: 0.0001)
+        XCTAssertEqual(DeckMotion.step(6.55, current: 6), 6)
+        XCTAssertEqual(DeckMotion.step(6.61, current: 6), 7)
+        XCTAssertEqual(DeckMotion.step(6.47, current: 7), 7)
+        XCTAssertEqual(DeckMotion.step(11, current: 8), 10)
+        XCTAssertEqual(DeckMotion.step(-3, current: 5), 0)
+        XCTAssertEqual(DeckMotion.time(75.99), "01:15")
+    }
+
+    func testFileImportCollisionAndRename() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        try Data([1, 2, 3]).write(to: tmp)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let first = try DeckFiles.add(tmp)
+        defer { try? FileManager.default.removeItem(at: first) }
+        let second = try DeckFiles.add(tmp)
+        defer { try? FileManager.default.removeItem(at: second) }
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(try Data(contentsOf: second), Data([1, 2, 3]))
+        XCTAssertThrowsError(try DeckFiles.destination(in: tmp.deletingLastPathComponent(), name: "../file", ext: "pdf"))
+    }
+
+    func testPersonalCoverRoundTripPreservesPageAndFallback() throws {
+        var book = Notebook(title: "Journal", lastPage: 2, pages: [NotePage(), NotePage(), NotePage()], coverPage: .firstPage)
+        let legacy = try JSONDecoder().decode(Notebook.self, from: JSONEncoder().encode(book))
+        XCTAssertFalse(legacy.usesCustomCover)
+        book.coverDesign = NotebookCoverDesign(enabled: true, inscription: "Field notes", paperLabel: true, photo: "abc.jpg")
+        var restored = try JSONDecoder().decode(Notebook.self, from: JSONEncoder().encode(book))
+        XCTAssertTrue(restored.usesCustomCover)
+        XCTAssertEqual(restored.coverDesign?.displayTitle(restored.title), "Field notes")
+        XCTAssertThrowsError(try restored.remapCover([:]))
+        try restored.remapCover(["abc.jpg": "def.jpg"])
+        XCTAssertEqual(restored.coverDesign?.photo, "def.jpg")
+        restored.coverDesign?.enabled = false
+        XCTAssertEqual(restored.coverPageIndex, 0)
+        XCTAssertEqual(restored.lastPage, 2)
+        XCTAssertEqual(restored.pages, book.pages)
+        XCTAssertFalse(NotebookCoverDesign.validPhotoName("../secret.jpg"))
+    }
+
+    func testCoverPhotoIsIncludedAndRequiredByBackup() throws {
+        let design = NotebookCoverDesign(enabled: true, photo: "abc.jpg")
+        var library = Library()
+        library.notebooks = [Notebook(coverDesign: design)]
+        XCTAssertEqual(library.referencedAssetNames, Set(["abc.jpg"]))
+        XCTAssertThrowsError(try NotebookStore.validatedBackupLibrary(PortableBackup(library: library, assets: [:])))
+        let original = UIGraphicsImageRenderer(size: CGSize(width: 800, height: 1000)).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 800, height: 1000))
+        }
+        let data = try CoverDraft.prepare(XCTUnwrap(original.pngData()))
+        let backup = PortableBackup(library: library, assets: ["abc.jpg": data])
+        XCTAssertEqual(try NotebookStore.validatedBackupLibrary(backup).notebooks.first?.coverDesign, design)
+    }
+
     func testMenuAndNavigationReuseTheSameCoverWhileVisualEditsRerenderOffMain() async throws {
         let renderer = LibraryCoverThumbnailRenderer { _ in
             XCTAssertFalse(Thread.isMainThread)

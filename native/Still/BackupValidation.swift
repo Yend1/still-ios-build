@@ -1,5 +1,6 @@
 import Foundation
 import PDFKit
+import ImageIO
 
 extension NotebookStore {
     /// Validate on a value copy before any library or asset writes.
@@ -19,6 +20,15 @@ extension NotebookStore {
         for book in incoming.notebooks {
             guard Set(book.pages.map(\.id)).count == book.pages.count else { throw StoreError.invalidBackup }
             if let name = book.sourceArchive, backup.assets[name] == nil { throw StoreError.invalidBackup }
+            if let name = book.coverDesign?.photo {
+                guard let bytes = backup.assets[name], bytes.count <= 4 * 1024 * 1024,
+                      let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+                      let size = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                      let width = size[kCGImagePropertyPixelWidth] as? Int,
+                      let height = size[kCGImagePropertyPixelHeight] as? Int,
+                      (1...1024).contains(width), (1...1024).contains(height),
+                      CGImageSourceCreateImageAtIndex(source, 0, nil) != nil else { throw StoreError.invalidBackup }
+            }
             if let name = book.sourceArchive, name.hasSuffix(".stillremarkable"), let data = backup.assets[name] {
                 _ = try RemarkablePackage.decode(data)
             }

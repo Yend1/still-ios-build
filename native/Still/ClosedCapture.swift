@@ -195,6 +195,7 @@ struct ClosedStickyStack: View {
     @State private var returning = ClosedCaptureFlow(returnsWhenOpened: true)
     @State private var lastDegrees: Double?
     @State private var editorsBusy = false
+    @State private var voicePresented = false
     @ScaledMetric(relativeTo: .subheadline) private var shelfLabelHeight: CGFloat = 21
 
     var body: some View {
@@ -215,6 +216,9 @@ struct ClosedStickyStack: View {
         .ignoresSafeArea(.container, edges: .horizontal)
         .background(Color(hex: "#EAE5DD").ignoresSafeArea())
         .statusBarHidden()
+        .fullScreenCover(isPresented: $voicePresented, onDismiss: { finishReturnIfReady(busy: editorsBusy) }) {
+            VoiceNotes(initiallyClosed: (livePosture ?? initialPosture) == .closed || returnsOnUnfold)
+        }
         .onPreferenceChange(StickyEditorBusyKey.self) { busy in
             editorsBusy = busy
             finishReturnIfReady(busy: busy)
@@ -372,7 +376,15 @@ struct ClosedStickyStack: View {
         let itemWidth = vertical ? min(width * 0.77, railItemHeight / 0.83) : max(1, (width - gap * 2) / 3)
         let itemHeight = vertical ? itemWidth * 0.83 : min(itemWidth * 1.18, max(1, height - shelfLabelHeight - 20))
         return VStack(alignment: .leading, spacing: 10) {
-            shelfHeading("Recent")
+            HStack(spacing: 4) {
+                shelfHeading("Recent")
+                Button { voicePresented = true } label: {
+                    Image(systemName: "mic.fill").foregroundStyle(Palette.ink)
+                        .frame(width: 32, height: 32).background(.white.opacity(0.75), in: Circle())
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("Voice note").accessibilityIdentifier("sticky-voice-note")
+                    .disabled(editorsBusy)
+            }.frame(height: shelfLabelHeight)
             if notes.isEmpty {
                 Text("Pull your note down to save it here.")
                     .font(.footnote).foregroundStyle(Color(hex: "#5E5951"))
@@ -453,7 +465,7 @@ struct ClosedStickyStack: View {
     }
 
     private func finishReturnIfReady(busy: Bool) {
-        guard automaticCaptureAllowed, !busy, returning.pending == .returnToNotebook else { return }
+        guard automaticCaptureAllowed, !busy, !voicePresented, returning.pending == .returnToNotebook else { return }
         store.flushNavigationEdits()
         if let status = returning.lastStatus { returnPosture?(status, lastDegrees) }
         returning.finish()

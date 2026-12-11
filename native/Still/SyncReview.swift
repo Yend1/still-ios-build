@@ -113,7 +113,7 @@ struct SyncReview: Identifiable {
         if a.title != b.title { result.append("Title") }
         if a.subtitle != b.subtitle { result.append("Subtitle") }
         if a.coverPage != b.coverPage { result.append("Cover preview") }
-        if a.color != b.color { result.append("Cover") }
+        if a.color != b.color || a.coverDesign != b.coverDesign { result.append("Cover") }
         if a.folderID != b.folderID || a.folder != b.folder { result.append("Folder") }
         if a.tags != b.tags { result.append("Tags") }
         if a.favorite != b.favorite { result.append("Favorite") }

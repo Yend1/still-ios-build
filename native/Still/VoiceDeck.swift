@@ -1,0 +1,294 @@
+import AVFoundation
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct DeckFile: Identifiable, Equatable {
+    let url: URL
+    let date: Date
+    var id: URL { url }
+    var name: String { url.deletingPathExtension().lastPathComponent }
+    var audio: Bool { UTType(filenameExtension: url.pathExtension)?.conforms(to: .audio) == true }
+}
+
+enum DeckFiles {
+    static func directory() throws -> URL {
+        let fm = FileManager.default
+        let base = try fm.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let folder = base.appendingPathComponent("Files and Recordings", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    static func list() throws -> [DeckFile] {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .creationDateKey, .contentModificationDateKey]
+        let urls = try FileManager.default.contentsOfDirectory(at: directory(), includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)
+        return urls.compactMap { url -> DeckFile? in
+            guard let v = try? url.resourceValues(forKeys: keys), v.isRegularFile == true, v.isSymbolicLink != true else { return nil }
+            return DeckFile(url: url, date: v.creationDate ?? v.contentModificationDate ?? .distantPast)
+        }.sorted { $0.date > $1.date }
+    }
+
+    static func destination(in folder: URL, name: String, ext: String) throws -> URL {
+        let stem = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !stem.isEmpty, !stem.hasPrefix("."), !stem.contains("/"), !stem.contains(":"),
+              !stem.contains("\0") else { throw CocoaError(.fileWriteInvalidFileName) }
+        let file = folder.appendingPathComponent(stem)
+        return ext.isEmpty ? file : file.appendingPathExtension(ext)
+    }
+
+    static func add(_ source: URL) throws -> URL {
+        let access = source.startAccessingSecurityScopedResource()
+        defer { if access { source.stopAccessingSecurityScopedResource() } }
+        let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true else { throw CocoaError(.fileReadUnsupportedScheme) }
+        let dir = try directory()
+        let manager = FileManager.default
+        let stem = source.deletingPathExtension().lastPathComponent
+        var target = try destination(in: dir, name: stem, ext: source.pathExtension)
+        var number = 2
+        while manager.fileExists(atPath: target.path) {
+            target = try destination(in: dir, name: "\(stem) \(number)", ext: source.pathExtension)
+            number += 1
+        }
+        let temp = dir.appendingPathComponent("." + UUID().uuidString)
+        defer { try? manager.removeItem(at: temp) }
+        try manager.copyItem(at: source, to: temp)
+        try? manager.setAttributes([.creationDate: Date()], ofItemAtPath: temp.path)
+        try manager.moveItem(at: temp, to: target)
+        return target
+    }
+}
+
+enum DeckMotion {
+    static func delta(_ previous: Double, _ next: Double) -> Double {
+        atan2(sin(next - previous), cos(next - previous))
+    }
+    // Hysteresis prevents a resting finger from bouncing across a detent.
+    static func step(_ value: Double, current: Int) -> Int {
+        guard value.isFinite, abs(value - Double(current)) >= 0.58 else { return current }
+        return Int(min(10, max(0, value)).rounded())
+    }
+    static func time(_ seconds: Double) -> String {
+        let s = Int(max(0, seconds.isFinite ? seconds : 0))
+        return String(format: "%02d:%02d", s / 60, s % 60)
+    }
+}
+
+@MainActor final class VoiceDeck: NSObject, ObservableObject, AVAudioRecorderDelegate, AVAudioPlayerDelegate {
+    enum Mode: String { case ready, recording, playing, paused }
+    @Published private(set) var mode: Mode = .ready
+    @Published private(set) var files: [DeckFile] = []
+    @Published private(set) var selected: URL?
+    @Published private(set) var elapsed = 0.0
+    @Published private(set) var duration = 0.0
+    @Published private(set) var levels: [CGFloat] = []
+    @Published private(set) var volume = min(10, max(0, UserDefaults.standard.object(forKey: "voice.playbackLevel") as? Int ?? 7))
+    @Published var error: String?
+    @Published var waiting = false
+    private var recorder: AVAudioRecorder?
+    private var player: AVAudioPlayer?
+    private var timer: Timer?
+    private var ownsSession = false
+    private var request = UUID()
+    private var scan = UUID()
+    private var waveform: Task<Void, Never>?
+    var recordings: [DeckFile] { files.filter(\.audio) }
+    var recording: Bool { mode == .recording }
+    var canPlay: Bool { selected != nil && !waiting && !recording }
+
+    func reload(prefer: URL? = nil) async {
+        let token = UUID()
+        scan = token
+        do {
+            let found = try await Task.detached(priority: .userInitiated) { try DeckFiles.list() }.value
+            guard scan == token else { return }
+            files = found
+            guard !recording, !waiting else { return }
+            let choice = recordings.first(where: { $0.url == prefer }) ?? recordings.first(where: { $0.url == selected }) ?? recordings.first
+            if choice?.url != selected || (choice != nil && player == nil) { select(choice) }
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func select(_ file: DeckFile?) {
+        guard !recording, !waiting else { return }
+        stop()
+        waveform?.cancel()
+        selected = file?.url
+        player = nil
+        levels = []
+        elapsed = 0
+        duration = 0
+        guard let url = selected else { return }
+        do {
+            let audio = try AVAudioPlayer(contentsOf: url)
+            audio.volume = Float(volume) / 10
+            audio.delegate = self
+            player = audio
+            duration = audio.duration
+            waveform = Task {
+                let task = Task.detached(priority: .utility) { Self.samples(url) }
+                let points = await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
+                if !Task.isCancelled, selected == url, !recording { levels = points }
+            }
+        } catch { self.error = "This clip can’t be played. You can still share the file." }
+    }
+
+    nonisolated private static func samples(_ url: URL) -> [CGFloat] {
+        guard let f = try? AVAudioFile(forReading: url), f.length > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: 1024) else { return [] }
+        var values: [CGFloat] = []
+        let length = f.length
+        for i in 0..<96 {
+            if Task.isCancelled { return [] }
+            f.framePosition = Int64(i) * length / 96
+            guard (try? f.read(into: buffer, frameCount: 1024)) != nil, let data = buffer.floatChannelData else { break }
+            var peak: Float = 0
+            for n in 0..<Int(buffer.frameLength) { peak = max(peak, abs(data[0][n])) }
+            values.append(CGFloat(min(1, sqrt(peak))))
+        }
+        return values
+    }
+
+    func setLevel(_ value: Int) {
+        volume = min(10, max(0, value))
+        player?.volume = Float(volume) / 10
+        UserDefaults.standard.set(volume, forKey: "voice.playbackLevel")
+    }
+
+    func scrub(to time: Double) {
+        guard canPlay, let player else { return }
+        elapsed = min(duration, max(0, time))
+        player.currentTime = elapsed
+        if mode == .ready { mode = .paused }
+    }
+
+    private func startClock() {
+        timer?.invalidate()
+        let ticker = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        RunLoop.main.add(ticker, forMode: .common)
+        timer = ticker
+    }
+
+    private func tick() {
+        if let recorder {
+            elapsed = recorder.currentTime
+            recorder.updateMeters()
+            levels.append(CGFloat(max(0, min(1, (recorder.averagePower(forChannel: 0) + 55) / 55))))
+            if levels.count > 96 { levels.removeFirst() }
+        } else if let player { elapsed = player.currentTime }
+    }
+
+    private func activate(input: Bool) throws {
+        let session = AVAudioSession.sharedInstance()
+        if input {
+            try session.setCategory(.record, mode: .default)
+            try session.setAllowHapticsAndSystemSoundsDuringRecording(false)
+        } else { try session.setCategory(.playback, mode: .default) }
+        try session.setActive(true)
+        ownsSession = true
+    }
+
+    private func deactivate() {
+        timer?.invalidate()
+        timer = nil
+        guard ownsSession else { return }
+        ownsSession = false
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    func record() {
+        guard !waiting, !recording else { return }
+        stop()
+        waiting = true
+        let token = UUID()
+        request = token
+        Task {
+            let allowed = await AVAudioApplication.requestRecordPermission()
+            guard token == request else { return }
+            waiting = false
+            guard allowed else { error = "Allow microphone access for Still in Settings to record a voice note."; return }
+            do {
+                let format = DateFormatter()
+                format.dateFormat = "yyyy-MM-dd HH.mm.ss"
+                let stem = "Voice " + format.string(from: Date())
+                let folder = try DeckFiles.directory()
+                var url = folder.appendingPathComponent(stem + ".m4a")
+                if FileManager.default.fileExists(atPath: url.path) {
+                    url = folder.appendingPathComponent(stem + " " + UUID().uuidString + ".m4a")
+                }
+                try activate(input: true)
+                let mic = try AVAudioRecorder(url: url, settings: [
+                    AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100.0,
+                    AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 96000
+                ])
+                mic.isMeteringEnabled = true
+                mic.delegate = self
+                guard mic.record() else { throw CocoaError(.fileWriteUnknown) }
+                waveform?.cancel()
+                recorder = mic
+                player = nil
+                selected = nil
+                elapsed = 0
+                duration = 0
+                levels = []
+                mode = .recording
+                startClock()
+            } catch { deactivate(); self.error = "Recording couldn’t start. " + error.localizedDescription }
+        }
+    }
+
+    func play() {
+        guard canPlay, let player else { return }
+        if mode == .playing {
+            player.pause()
+            mode = .paused
+            deactivate()
+            return
+        }
+        do {
+            try activate(input: false)
+            if elapsed >= duration { scrub(to: 0) }
+            guard player.play() else { throw CocoaError(.fileReadUnknown) }
+            mode = .playing
+            startClock()
+        } catch { deactivate(); self.error = error.localizedDescription }
+    }
+
+    func stop() {
+        request = UUID()
+        waiting = false
+        let clip = recorder
+        recorder = nil
+        clip?.stop()
+        player?.stop()
+        player?.currentTime = 0
+        mode = .ready
+        elapsed = 0
+        deactivate()
+        if let url = clip?.url { Task { await reload(prefer: url) } }
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor in
+            guard self.player === player, !player.isPlaying else { return }
+            self.stop()
+            if !flag { self.error = "Playback stopped unexpectedly." }
+        }
+    }
+
+    nonisolated func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
+        Task { @MainActor in
+            if self.recorder === recorder { self.stop() }
+            if !flag { self.error = "Recording was interrupted. Check the saved clip in Files." }
+        }
+    }
+
+    nonisolated func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: Error?) {
+        Task { @MainActor in
+            if self.recorder === recorder { self.stop() }
+            self.error = "Still couldn’t finish the recording. Check free space and the saved clip."
+        }
+    }
+}

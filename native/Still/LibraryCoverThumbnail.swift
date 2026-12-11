@@ -121,7 +121,7 @@ enum LibraryFileSizes {
         let encoder = JSONEncoder()
         for book in books {
             guard !Task.isCancelled else { return [:] }
-            let files = Set(book.pages.flatMap(\.assetNames) + [book.sourceArchive].compactMap { $0 })
+            let files = Set(book.pages.flatMap(\.assetNames) + [book.sourceArchive, book.coverDesign?.photo].compactMap { $0 })
             let assetBytes = files.reduce(0) { sum, name in
                 sum + ((try? assets.appendingPathComponent(name).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
             }

@@ -36,6 +36,7 @@ enum NotebookSyncMerge {
         merged.subtitle = pick(base.subtitle, local.subtitle, remote.subtitle, "Notebook subtitle")
         merged.color = pick(base.color, local.color, remote.color, "Notebook cover")
         merged.coverPage = pick(base.coverPage, local.coverPage, remote.coverPage, "Notebook cover page")
+        merged.coverDesign = pick(base.coverDesign, local.coverDesign, remote.coverDesign, "Custom cover")
         merged.folderID = pick(base.folderID, local.folderID, remote.folderID, "Notebook folder")
         // Folder labels are derived from the separately merged folder tree.
         merged.tags = pick(base.tags, local.tags, remote.tags, "Notebook tags")

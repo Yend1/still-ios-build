@@ -134,6 +134,23 @@ enum NotebookCoverPage: String, Codable, CaseIterable, Identifiable {
     var title: String { self == .firstPage ? "First page" : "Last visited page" }
 }
 
+struct NotebookCoverDesign: Codable, Equatable {
+    var enabled = false
+    var inscription = ""
+    var paperLabel = false
+    var photo: String? = nil
+
+    func displayTitle(_ title: String) -> String {
+        let trimmed = inscription.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? title : trimmed
+    }
+
+    static func validPhotoName(_ name: String) -> Bool {
+        name.hasSuffix(".jpg") && name.count <= 80 && name.count > 4 &&
+            name.dropLast(4).allSatisfy { $0.isHexDigit || $0 == "-" }
+    }
+}
+
 struct Notebook: Identifiable, Codable, Equatable {
     var id = UUID()
     var title = "Untitled notebook"
@@ -153,6 +170,18 @@ struct Notebook: Identifiable, Codable, Equatable {
     var kind: NotebookKind? = nil
     var coverPage: NotebookCoverPage? = nil
     var lastOpenedAt: Date? = nil
+    var coverDesign: NotebookCoverDesign? = nil
+
+    var usesCustomCover: Bool { coverDesign?.enabled == true }
+
+    mutating func remapCover(_ mapping: [String: String]) throws {
+        if let name = coverDesign?.photo {
+            guard let target = mapping[name], NotebookCoverDesign.validPhotoName(target) else {
+                throw NotebookStore.StoreError.invalidBackup
+            }
+            coverDesign?.photo = target
+        }
+    }
 
     func hasRemovableBackground(on page: NotePage) -> Bool {
         page.imageBackground != nil || hasLegacyImageBackground(on: page)
