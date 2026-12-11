@@ -189,12 +189,18 @@ struct PageLinkActivation: UIViewRepresentable {
 struct PageLinkPlacementSurface: UIViewRepresentable {
     let activeLeaf: Bool
     let pageID: UUID
+    var attachment = false
     var transcript = false
     let place: (CGPoint) -> Void
     func makeUIView(context: Context) -> Surface { Surface() }
     func updateUIView(_ view: Surface, context: Context) {
         view.place = place
         view.accessibilityIdentifier = activeLeaf ? "page-link-placement" : "page-link-placement-" + pageID.uuidString
+        if attachment {
+            view.accessibilityIdentifier = "attachment-placement"
+            view.accessibilityLabel = "Place attachment"
+            view.accessibilityHint = "Places the file at the selected location."
+        }
         if transcript {
             view.accessibilityIdentifier = "transcript-placement-" + pageID.uuidString
             view.accessibilityLabel = "Place transcript"

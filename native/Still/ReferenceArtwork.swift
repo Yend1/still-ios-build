@@ -29,6 +29,10 @@ extension NotePage {
             referenceArtwork?.paper.file = try mapped(value.paper.file)
             referenceArtwork?.ink.file = try mapped(value.ink.file)
         }
+        if var items = attachments {
+            for i in items.indices { items[i].asset = try mapped(items[i].asset) }
+            attachments = items
+        }
         if var notes = quickNotes {
             for index in notes.indices { try notes[index].content.remapAssets(mapping) }
             quickNotes = notes

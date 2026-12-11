@@ -72,6 +72,7 @@ struct NotePage: Identifiable, Codable, Equatable {
     var tags: [String] = []
     var inkRevision = 0
     var links: [NotebookLink]? = nil
+    var attachments: [PageAttachment]? = nil
     var pageLinks: [NotebookPageLink]? = nil
     var pdf: PDFPageReference? = nil
     var referenceArtwork: ReferenceArtwork? = nil

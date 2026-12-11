@@ -12,6 +12,9 @@ import XCTest
             let knob = app.descendants(matching: .any)["Playback volume"].firstMatch
             XCTAssertTrue(knob.waitForExistence(timeout: 5))
             XCTAssertFalse(knob.frame.intersects(app.buttons["Record"].frame))
+            if posture == "closed", app.frame.height > app.frame.width {
+                XCTAssertLessThanOrEqual(knob.frame.maxX, app.buttons["Record"].frame.minX + 1)
+            }
             let proof = XCTAttachment(screenshot: app.screenshot())
             proof.name = "Voice \(posture) launch"
             proof.lifetime = .keepAlways

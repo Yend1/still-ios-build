@@ -37,6 +37,10 @@ extension NotebookStore {
             for page in pages.flatMap(\.archivePages) {
                 guard !page.layers.isEmpty, page.layers.count <= 100,
                       Set(page.layers.map(\.id)).count == page.layers.count else { throw StoreError.invalidBackup }
+                if let items = page.attachments {
+                    guard Set(items.map(\.id)).count == items.count,
+                          items.allSatisfy({ $0.valid && backup.assets[$0.asset] != nil }) else { throw StoreError.invalidBackup }
+                }
                 for name in page.rasterAssets where backup.assets[name] == nil { throw StoreError.invalidBackup }
                 if let geometry = page.geometry, geometry.shredBackdrop != nil {
                     guard geometry.isValid, let name = geometry.shredBackdrop?.file, backup.assets[name] != nil else { throw StoreError.invalidBackup }

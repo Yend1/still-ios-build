@@ -151,7 +151,10 @@ enum PageRenderer {
             }
             let remaining = drewTranslatedOriginals ? page.layers.filter { $0.belowText != true } : page.layers
             drawLayers(remaining,page: page,in: c,includeText: !handwritingOnly)
-            if !handwritingOnly { page.drawTextBlocks(in: c) }
+            if !handwritingOnly {
+                page.drawTextBlocks(in: c)
+                for item in page.attachments ?? [] { item.draw(in: c, rect: item.frame(on: page.canvas.size)) }
+            }
 
         } else if !handwritingOnly { drawText(page,in: c) }
     }

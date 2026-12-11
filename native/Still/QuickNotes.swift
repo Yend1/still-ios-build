@@ -72,7 +72,12 @@ enum QuickNoteError: LocalizedError {
 extension NotePage {
     /// One level of placed notes is supported. Imports reject deeper nesting.
     var archivePages: [NotePage] { [self] + (quickNotes ?? []).map(\.content) }
-    var assetNames: [String] { archivePages.flatMap { $0.rasterAssets + [$0.geometry?.shredBackdrop?.file].compactMap { $0 } + $0.pdfReferences.map(\.file) } }
+    var assetNames: [String] {
+        archivePages.flatMap { page in
+            let paper = page.rasterAssets + [page.geometry?.shredBackdrop?.file].compactMap { $0 }
+            return paper + page.pdfReferences.map(\.file) + (page.attachments ?? []).map(\.asset)
+        }
+    }
     var quickNoteSearchText: String { (quickNotes ?? []).map { [$0.title, $0.content.text, $0.content.positionedText, $0.content.recognizedText, $0.content.sourceText ?? ""].joined(separator: " ") }.joined(separator: " ") }
 
     mutating func renewQuickNoteIdentities() {

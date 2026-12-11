@@ -133,7 +133,7 @@ enum DeckMotion {
         } catch { self.error = "This clip can’t be played. You can still share the file." }
     }
 
-    nonisolated private static func samples(_ url: URL) -> [CGFloat] {
+    nonisolated static func samples(_ url: URL) -> [CGFloat] {
         guard let f = try? AVAudioFile(forReading: url), f.length > 0,
               let buffer = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: 1024) else { return [] }
         var values: [CGFloat] = []

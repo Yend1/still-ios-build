@@ -165,7 +165,8 @@ import UIKit.UIGestureRecognizerSubclass
     @Published var stickyShelf: StickyShelfState = .closed
     @Published var pageLinkPlacement: PageLinkPlacement?
     @Published var transcriptPlacement: TranscriptPlacement?
-    var placingOnPage: Bool { pageLinkPlacement != nil || transcriptPlacement != nil }
+    @Published var pendingAttachment: PendingPageAttachment?
+    var placingOnPage: Bool { pendingAttachment != nil || pageLinkPlacement != nil || transcriptPlacement != nil }
     @Published var isWriting = false { didSet {
         traceInputState("writing")
         if !isWriting { applyRememberedWidth(); if !isTurning { applyRememberedDensity() } }
@@ -975,7 +976,7 @@ struct NotebookPageView: View {
                 let underlay = mixedPencil ? page.underlay(for: selected) : nil
                 ZStack {
                     if let underlay {
-                        NotebookBackdrop(page: underlay.withoutTextBlocks, assets: store.assets, warm: store.library.preferences.warmPaper,
+                        NotebookBackdrop(page: underlay.withoutTextBlocks.withoutAttachments, assets: store.assets, warm: store.library.preferences.warmPaper,
                                          scale: pixelsPerPoint, ink: true).equatable().allowsHitTesting(false)
                     } else if page.referenceArtwork == nil, page.originalTemplateVisible != false, let pdf = page.pdf {
                         PDFDocumentSurface(reference: pdf, assets: store.assets, reading: session.readOnly)
@@ -1099,6 +1100,28 @@ struct NotebookPageView: View {
                                 session.followPageLink(from: pageID, to: NotebookDestination(id: link.targetNotebookID, pageID: link.targetPageID))
                             }
                             .allowsHitTesting(!session.placingOnPage && !session.isTurning)
+                        }
+                        if let items = page.attachments, !items.isEmpty {
+                            PageAttachmentsSurface(items: items, canvas: page.canvas.size, assets: store.assets, editable: !session.readOnly,
+                                move: { id, center in
+                                    guard !session.readOnly, session.canReceiveInput(pageID: pageID, hostID: hostID) else { return }
+                                    store.editPage(bookID, pageID) { page in
+                                        if let i = page.attachments?.firstIndex(where: { $0.id == id }) { page.attachments?[i].center = center }
+                                    }
+                                }, remove: { id in
+                                    guard !session.readOnly else { return }
+                                    store.editPage(bookID, pageID) { $0.attachments?.removeAll { $0.id == id } }
+                                }, report: { store.error = $0 })
+                                .allowsHitTesting(!session.placingOnPage && !session.isTurning && !session.stickyShelf.isOpen)
+                        }
+                        if let draft = session.pendingAttachment, draft.pageID == pageID, !session.readOnly {
+                            PageLinkPlacementSurface(activeLeaf: session.isActive(pageID: pageID, hostID: hostID), pageID: pageID, attachment: true) { point in
+                                guard session.pendingAttachment === draft, session.canReceiveInput(pageID: pageID, hostID: hostID) else { return }
+                                do {
+                                    try store.placeAttachment(draft, in: bookID, on: pageID, at: point, canvas: page.canvas.size)
+                                    session.pendingAttachment = nil
+                                } catch { store.error = error.localizedDescription }
+                            }
                         }
                         if let draft = session.transcriptPlacement, !session.readOnly {
                             PageLinkPlacementSurface(activeLeaf: session.isActive(pageID: pageID, hostID: hostID), pageID: pageID, transcript: true) { point in
@@ -1753,7 +1776,7 @@ struct CurlBook: UIViewControllerRepresentable {
             }
             var hit = touch.view
             while let candidate = hit {
-                if candidate is UIControl { return false }
+                if candidate is UIControl || candidate is AttachmentTouchTarget { return false }
                 hit = candidate.superview
             }
             return PageTurnPolicy.isAtEdge(touch.location(in: view).x, width: view.bounds.width)

@@ -4,7 +4,6 @@ import QuickLook
 
 struct VoiceNotes: View {
     var initiallyClosed: Bool
-    var showFiles = false
     var haptics = true
     @StateObject private var deck = VoiceDeck()
     @StateObject private var feedback = DeckFeedback()
@@ -40,9 +39,9 @@ struct VoiceNotes: View {
                     display.frame(width: w * 0.35, height: h * 0.103).position(x: w * 0.651, y: h * 0.083)
                     reel(min(w * 0.89, h * 0.61)).position(x: w * 0.5, y: h * 0.467)
                     DeckGrille().frame(width: w * 0.14, height: h * 0.041).position(x: w * 0.127, y: h * 0.754)
-                    keys.frame(width: w * 0.74, height: h * 0.2).position(x: w * 0.37, y: h * 0.9)
+                    keys.frame(width: w * 0.74, height: h * 0.2).position(x: w * 0.63, y: h * 0.9)
                     VStack(spacing: 3) { level; knob(min(w * 0.211, h * 0.147)) }
-                        .position(x: w * 0.871, y: h * 0.891)
+                        .position(x: w * 0.129, y: h * 0.891)
                 } else if closed {
                     reel(min(w * 0.56, h * 0.87)).position(x: w * 0.313, y: h * 0.5)
                     logo.frame(width: w * 0.24, height: 44).position(x: w * 0.72, y: h * 0.107)
@@ -83,7 +82,6 @@ struct VoiceNotes: View {
             launched = true
             feedback.enabled = haptics
             feedback.prime()
-            browsing = showFiles
             await deck.reload()
         }
         .onChange(of: phase) { _, value in
@@ -112,7 +110,7 @@ struct VoiceNotes: View {
     private var filesButton: some View {
         Button { browsing = true } label: { Image(systemName: "list.bullet").font(.system(size: 16, weight: .medium)) }
             .buttonStyle(DeckButtonStyle(feedback: feedback, round: true)).frame(width: 44, height: 44)
-            .disabled(deck.recording || deck.waiting).accessibilityLabel("Recordings and files")
+            .disabled(deck.recording || deck.waiting).accessibilityLabel("Recordings")
     }
 
     private var level: some View {
@@ -126,22 +124,8 @@ struct VoiceNotes: View {
     }
 
     private var display: some View {
-        GeometryReader { g in
-            let h = g.size.height
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 4) {
-                    Circle().fill(Color(red: 1, green: 0.31, blue: 0)).frame(width: 7, height: 7)
-                    Text(deck.waiting ? "MIC" : (deck.recording ? "REC" : deck.mode.rawValue.uppercased())).foregroundStyle(.orange)
-                    Spacer()
-                    Text(String(format: "%02d", number)).foregroundStyle(.white.opacity(0.73))
-                }.font(.system(size: max(9, h * 0.175), weight: .bold, design: .monospaced))
-                Text(DeckMotion.time(deck.mode == .ready ? deck.duration : deck.elapsed))
-                    .font(.system(size: h * 0.47, weight: .bold, design: .monospaced)).foregroundStyle(Color(white: 0.965))
-            }.lineLimit(1).minimumScaleFactor(0.55).padding(.horizontal, g.size.width * 0.075)
-                .frame(width: g.size.width, height: h, alignment: .leading)
-                .background(Color(white: 0.075), in: RoundedRectangle(cornerRadius: h * 0.16))
-                .shadow(color: .black.opacity(0.76), radius: 1, y: -1).shadow(color: .white, radius: 1, y: 1)
-        }
+        RecorderReadout(status: deck.waiting ? "MIC" : (deck.recording ? "REC" : deck.mode.rawValue.uppercased()),
+                       seconds: deck.mode == .ready ? deck.duration : deck.elapsed, number: number)
     }
 
     private var wave: some View {
@@ -216,7 +200,7 @@ struct VoiceNotes: View {
             Button { browsing = true } label: {
                 HStack { Text("Recordings").bold(); Spacer(); Image(systemName: "plus") }
                     .frame(maxHeight: .infinity).contentShape(Rectangle())
-            }.accessibilityLabel("All recordings and files")
+            }.accessibilityLabel("All recordings")
             Divider()
             if clips.isEmpty {
                 Text("No recordings").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)

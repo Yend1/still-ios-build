@@ -55,7 +55,6 @@ struct LibraryView: View {
     @State private var showBooks = false
     @State private var showShredder = false
     @State private var showVoice = false
-    @State private var openFiles = false
     @Binding var pendingBackups: [URL]
     @State private var backupToConfirm: URL?
     @Binding var pendingBookFiles: [URL]
@@ -328,7 +327,6 @@ struct LibraryView: View {
             .safeAreaInset(edge: .bottom) {
                 HStack(spacing: 4) {
                     Menu {
-                        Button("Files and recordings", systemImage: "folder") { openFiles = true; showVoice = true }
                         Button("Import notebook or document", systemImage: "square.and.arrow.down") { importKind = .document }
                         Button("Restore notebook backup", systemImage: "externaldrive.badge.plus") { importKind = .backup }
                         if store.library.notebooks.contains(where: \.hasOriginalLayersToRecover) {
@@ -342,7 +340,7 @@ struct LibraryView: View {
                     Spacer()
                     Button { openStickyNotes(.library) } label: { VStack(spacing: 3) { Image(systemName: "note.text"); Text("Sticky notes").font(.caption2) }.frame(minWidth: 48, minHeight: 48) }.accessibilityLabel("Open sticky pad").accessibilityIdentifier("library-sticky-pad")
                     Spacer()
-                    Button { openFiles = false; showVoice = true } label: {
+                    Button { showVoice = true } label: {
                         VStack(spacing: 3) { Image(systemName: "mic"); Text("Voice note").font(.caption2) }
                             .frame(minWidth: 48, minHeight: 48)
                     }.accessibilityIdentifier("library-voice-note")
@@ -390,7 +388,7 @@ struct LibraryView: View {
             .fullScreenCover(isPresented: $showBooks) { BookshelfView(pendingFiles: $pendingBookFiles) }
             .fullScreenCover(isPresented: $showShredder) { ShredderScreen(store: store) }
             .fullScreenCover(isPresented: $showVoice) {
-                VoiceNotes(initiallyClosed: captureFlow.lastStatus == .closed, showFiles: openFiles, haptics: store.library.preferences.haptics)
+                VoiceNotes(initiallyClosed: captureFlow.lastStatus == .closed, haptics: store.library.preferences.haptics)
             }
             .sheet(item: $share) { ActivitySheet(items: [$0.url]) }
             .sheet(item: $originalLayerRecovery) { book in

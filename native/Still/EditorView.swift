@@ -88,6 +88,9 @@ enum NotebookToolbarTool: Equatable {
     @State private var rename = false
     @State private var title = ""
     @State private var tags = ""
+    @State private var attachmentPicker: NotebookImportKind?
+    @State private var attachmentPageID: UUID?
+    @State private var attachmentRequest: UUID?
     @State private var importingImage = false
     @State private var imageTarget: UUID?
     @State private var pageQuery = ""
@@ -100,7 +103,7 @@ enum NotebookToolbarTool: Equatable {
     @State private var placedNoteTarget: PlacedNoteTarget?
     @State private var editingStickyLayer: PlacedNoteTarget?
     @State private var deletingStickyLayer: PlacedNoteTarget?
-    enum Panel: String, Identifiable { case tools, paper, layers, pages, text, details, contents, search, bookmarks, conversion, quickNotes, placeQuickNote, pageLinks, rain, transcript; var id: String { rawValue } }
+    enum Panel: String, Identifiable { case tools, paper, layers, pages, text, details, contents, search, bookmarks, conversion, quickNotes, placeQuickNote, pageLinks, rain, transcript, voiceClips; var id: String { rawValue } }
     private var book: Notebook? { store.notebook(bookID) }
     private var pageIDs: [UUID] { book?.pages.map(\.id) ?? [] }
     private var page: NotePage? { guard let b = book, b.pages.indices.contains(index) else { return nil }; return b.pages[index] }
@@ -174,9 +177,9 @@ enum NotebookToolbarTool: Equatable {
                 }
                 if session.placingOnPage {
                     HStack {
-                        Image(systemName: session.transcriptPlacement == nil ? "link" : "waveform")
-                        Text(session.transcriptPlacement == nil ? "Tap the page to place the link" : "Tap to place the transcript")
-                        Button("Cancel") { session.pageLinkPlacement = nil; session.transcriptPlacement = nil }
+                        Image(systemName: session.pendingAttachment != nil ? "paperclip" : session.transcriptPlacement == nil ? "link" : "waveform")
+                        Text(session.pendingAttachment != nil ? "Tap the page to place the file" : session.transcriptPlacement == nil ? "Tap the page to place the link" : "Tap to place the transcript")
+                        Button("Cancel") { session.pendingAttachment = nil; session.pageLinkPlacement = nil; session.transcriptPlacement = nil }
                     }
                     .font(.callout).padding(12)
                     .background(.regularMaterial, in: Capsule())
@@ -261,7 +264,7 @@ enum NotebookToolbarTool: Equatable {
             } catch is CancellationError { }
             catch { store.error = error.localizedDescription }
         }
-        .onDisappear { cancelRecognition(); store.flushNavigationEdits() }
+        .onDisappear { attachmentRequest = nil; cancelRecognition(); store.flushNavigationEdits() }
         .onChange(of: store.library.preferences.toolWidths) { _, values in session.refreshToolSettings(values) }
         .onChange(of: store.library.preferences.toolWidthPresets) { _, values in session.refreshWidthPresets(values) }
         .onChange(of: store.library.preferences.toolDensities) { _, values in session.refreshDensitySettings(values) }
@@ -271,6 +274,8 @@ enum NotebookToolbarTool: Equatable {
         editorLifecycle
         .onChange(of: index) { _, value in
             if let placement = session.pageLinkPlacement, placement.sourcePageID != page?.id { session.pageLinkPlacement = nil }
+            attachmentRequest = nil
+            if session.pendingAttachment?.pageID != page?.id { session.pendingAttachment = nil }
             if let placement = session.transcriptPlacement, placement.sourcePageID != page?.id { session.transcriptPlacement = nil }
             spreadNavigation.reconcile(current: page?.id, pages: pageIDs)
             store.rememberPage(bookID, index: value)
@@ -311,6 +316,12 @@ enum NotebookToolbarTool: Equatable {
 
     private var editor: some View {
         observedEditor
+        .modifier(NotebookImportSheet(kind: $attachmentPicker) { _, urls in
+            if let url = urls.first, let id = attachmentPageID { prepareAttachment(url, on: id) }
+        })
+        .overlay(alignment: .top) {
+            if attachmentRequest != nil { ProgressView("Preparing attachment").padding().background(.regularMaterial, in: Capsule()) }
+        }
         .sheet(item: $share) { ActivitySheet(items: [$0.url]) }
         .sheet(item: $remarkableSource) { RemarkableSourceView(request: $0) }
         .onChange(of: session.requestedQuickNoteID) { _, value in
@@ -351,7 +362,7 @@ enum NotebookToolbarTool: Equatable {
                 panelContent(item)
                     .navigationTitle(panelTitle(item)).navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { panel = nil } } }
-            }.presentationDetents([.tools, .layers, .pages, .text, .conversion, .quickNotes, .placeQuickNote, .pageLinks, .transcript].contains(item) ? [.large] : [.medium, .large]).presentationDragIndicator(.visible)
+            }.presentationDetents([.tools, .layers, .pages, .text, .conversion, .quickNotes, .placeQuickNote, .pageLinks, .transcript, .voiceClips].contains(item) ? [.large] : [.medium, .large]).presentationDragIndicator(.visible)
         }
     }
 
@@ -359,6 +370,13 @@ enum NotebookToolbarTool: Equatable {
         switch item {
         case .rain:
             NotebookRainSettings()
+        case .voiceClips:
+            if let page {
+                PageVoicePicker { url in
+                    panel = nil
+                    prepareAttachment(url, on: page.id)
+                }
+            }
         case .transcript:
             if let page {
                 VoiceTranscript(haptics: store.library.preferences.haptics) { text in
@@ -773,7 +791,7 @@ enum NotebookToolbarTool: Equatable {
             HStack(spacing: 4) {
                 Button {
                     if let closeToLibrary { closeToLibrary() } else { dismiss() }
-                } label: { Label("Library", systemImage: "books.vertical").font(.caption) }
+                } label: { notebookShortcut("Library", "books.vertical", width: width) }
                     .accessibilityLabel("Back to notebooks").padding(.leading, 12)
                 if book?.kind != .quickNote && !session.readOnly {
                     Button {
@@ -781,15 +799,20 @@ enum NotebookToolbarTool: Equatable {
                         toolsHidden = true
                         session.stickyShelf = .browsing
                     } label: {
-                        Label("Sticky notes", systemImage: "note").font(.caption)
+                        notebookShortcut("Sticky notes", "note", width: width)
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Sticky notes")
                     .accessibilityIdentifier("editor-sticky-shelf")
-                    .padding(.leading, 8)
+                    Button {
+                        toolPalette = nil
+                        panel = .voiceClips
+                    } label: { notebookShortcut("Voice note", "waveform", width: width) }
+                    .accessibilityLabel("Voice note")
+                    .accessibilityIdentifier("editor-voice-note")
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: 2)
                 Button { turn(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
                     .accessibilityLabel("Previous page").disabled(index == 0)
                 Button { panel = .pages } label: {
@@ -804,6 +827,16 @@ enum NotebookToolbarTool: Equatable {
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Palette.ink.opacity(0.14), lineWidth: 1))
         .shadow(color: .black.opacity(0.1), radius: 8, y: 3)
     }
+    @ViewBuilder private func notebookShortcut(_ name: String, _ symbol: String, width: CGFloat) -> some View {
+        if width < 420 {
+            VStack(spacing: 2) {
+                Image(systemName: symbol)
+                Text(name).font(.caption2).lineLimit(1).minimumScaleFactor(0.8)
+            }.frame(minHeight: 44)
+        } else {
+            Label(name, systemImage: symbol).font(.caption).fixedSize().frame(minHeight: 44)
+        }
+    }
     private var notebookOptions: some View {
         Menu {
             Section("Page") {
@@ -815,6 +848,10 @@ enum NotebookToolbarTool: Equatable {
                 }
                 .accessibilityIdentifier("editor-shredder-menu")
                 if book?.kind != .quickNote {
+                    Button("Import file", systemImage: "paperclip") {
+                        attachmentPageID = page?.id
+                        attachmentPicker = .files
+                    }.disabled(session.readOnly || attachmentRequest != nil)
                     Button("Insert voice note as text", systemImage: "waveform") { panel = .transcript }
                         .disabled(session.readOnly)
                     Button("Page links", systemImage: "link") { panel = .pageLinks }
@@ -894,9 +931,28 @@ enum NotebookToolbarTool: Equatable {
         case .quickNotes: return "Quick notes on this page"
         case .placeQuickNote: return "Place quick note"
         case .pageLinks: return "Page links"
+        case .voiceClips: return "Voice note"
         case .transcript: return "Insert voice note as text"
         }
     }
+    private func prepareAttachment(_ url: URL, on pageID: UUID) {
+        guard page?.id == pageID, !session.readOnly else { return }
+        let request = UUID()
+        attachmentRequest = request
+        toolsHidden = true
+        toolPalette = nil
+        Task {
+            defer { if attachmentRequest == request { attachmentRequest = nil } }
+            do {
+                let draft = try await Task.detached(priority: .userInitiated) {
+                    try PendingPageAttachment.prepare(from: url, for: pageID)
+                }.value
+                guard attachmentRequest == request, page?.id == pageID, !session.readOnly else { return }
+                session.pendingAttachment = draft
+            } catch { if attachmentRequest == request { store.error = error.localizedDescription } }
+        }
+    }
+
     private func openPage(_ pageID: UUID) { if let target = book?.pages.firstIndex(where: { $0.id == pageID }) { index = target } }
     private func divisionFrames(_ proxy: GeometryProxy) -> [CGRect] {
         if #available(iOS 27.1, *) {

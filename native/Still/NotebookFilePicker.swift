@@ -51,7 +51,7 @@ private struct ImportPanel: UIViewControllerRepresentable {
             super.viewDidAppear(animated)
             if (kind == .document || kind == .files) && !openedDocumentPicker {
                 openedDocumentPicker = true
-                browse(multiple: kind == .files)
+                browse(multiple: false)
             }
         }
 

@@ -25,6 +25,37 @@ final class LibraryCoverThumbnailTests: XCTestCase {
         }
     }
 
+    func testPageAttachmentSurvivesSourceRemovalAndBackupRemap() throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let source = temp.appendingPathComponent("Sample.custom")
+        let bytes = Data([2, 8, 19])
+        try bytes.write(to: source)
+        var page = NotePage()
+        let draft = try PendingPageAttachment.prepare(from: source, for: page.id)
+        try FileManager.default.removeItem(at: source)
+        var item = draft.item
+        XCTAssertTrue(item.valid)
+        XCTAssertFalse(item.audio)
+        item.center = item.clamped(CGPoint(x: 1, y: -0.5), canvas: page.canvas.size)
+        let rect = item.frame(on: page.canvas.size)
+        XCTAssertEqual(rect.maxX, page.canvas.size.width, accuracy: 0.001)
+        XCTAssertEqual(rect.minY, 0, accuracy: 0.001)
+        let staged = draft.temporary.appendingPathComponent(item.name)
+        let restored = UUID().uuidString + ".stillattachment"
+        try FileManager.default.moveItem(at: staged, to: temp.appendingPathComponent(restored))
+        page.attachments = [item]
+        var copy = try JSONDecoder().decode(NotePage.self, from: JSONEncoder().encode(page))
+        XCTAssertTrue(copy.assetNames.contains(item.asset))
+        try copy.remapAssets([item.asset: restored])
+        let attached = try XCTUnwrap(copy.attachments?.first)
+        let opened = try OpenPageAttachment(attached, assets: temp)
+        XCTAssertEqual(opened.file.lastPathComponent, source.lastPathComponent)
+        XCTAssertEqual(try Data(contentsOf: opened.file), bytes)
+        XCTAssertEqual(attached.center, item.center)
+    }
+
     func testFilterWritesOnlyPaddedAudioAndLeavesSourceIntact() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -42,6 +73,10 @@ final class LibraryCoverThumbnailTests: XCTestCase {
                 try writer.write(from: buffer)
             }
         }
+        let draft = try PendingPageAttachment.prepare(from: original, for: UUID())
+        XCTAssertTrue(draft.item.valid)
+        XCTAssertTrue(draft.item.audio)
+        XCTAssertGreaterThan(draft.item.waveform?.max() ?? 0, 0)
         let before = try Data(contentsOf: original)
         let url = try XCTUnwrap(VoiceActivity.prepare(original, temporary: trimmed))
         XCTAssertEqual(url, trimmed)

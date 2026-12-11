@@ -556,7 +556,7 @@ final class NotebookStore: ObservableObject {
         defer { if !committed { for file in createdFiles { try? FileManager.default.removeItem(at: file) } } }
         for (name, data) in backup.assets {
             let ext = URL(fileURLWithPath: name).pathExtension.lowercased()
-            let target = "\(UUID().uuidString).\(["epub", "png", "jpg", "webp", "pdf", "stillbackup", "stillremarkable", "stilllibraryrecord", "rmdoc"].contains(ext) ? ext : "bin")"
+            let target = "\(UUID().uuidString).\(["epub", "png", "jpg", "webp", "pdf", "stillbackup", "stillremarkable", "stilllibraryrecord", "rmdoc", "stillattachment"].contains(ext) ? ext : "bin")"
             let destination = assets.appendingPathComponent(target)
             try data.write(to: destination, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             createdFiles.append(destination)

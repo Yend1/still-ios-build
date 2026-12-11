@@ -132,6 +132,7 @@ struct SyncReview: Identifiable {
         if a.text != b.text || a.textLayout != b.textLayout { result.append("Typed notes") }
         if a.recognizedText != b.recognizedText || a.sourceText != b.sourceText { result.append("Searchable text") }
         if a.rasterAssets != b.rasterAssets || a.pdf != b.pdf || a.referenceArtwork != b.referenceArtwork || a.originalTemplateVisible != b.originalTemplateVisible { result.append("Original page or background") }
+        if a.attachments != b.attachments { result.append("Page attachments") }
         if a.quickNotes != b.quickNotes { result.append("Placed Quick Notes") }
         if a.bookmarked != b.bookmarked { result.append("Bookmark") }
         if a.tags != b.tags { result.append("Tags") }
