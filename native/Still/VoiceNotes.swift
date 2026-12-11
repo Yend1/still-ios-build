@@ -36,8 +36,8 @@ struct VoiceNotes: View {
                     .ignoresSafeArea().allowsHitTesting(false)
                 if closed && w <= h {
                     logo.frame(width: w * 0.31, height: 44).position(x: w * 0.178, y: h * 0.083)
-                    filesButton.position(x: w * 0.443, y: h * 0.083)
-                    display.frame(width: w * 0.39, height: h * 0.103).position(x: w * 0.76, y: h * 0.083)
+                    filesButton.position(x: w * 0.387, y: h * 0.083)
+                    display.frame(width: w * 0.35, height: h * 0.103).position(x: w * 0.651, y: h * 0.083)
                     reel(min(w * 0.89, h * 0.61)).position(x: w * 0.5, y: h * 0.467)
                     DeckGrille().frame(width: w * 0.14, height: h * 0.041).position(x: w * 0.127, y: h * 0.754)
                     keys.frame(width: w * 0.74, height: h * 0.2).position(x: w * 0.37, y: h * 0.9)
@@ -75,6 +75,7 @@ struct VoiceNotes: View {
                 }
             }.frame(width: w, height: h).foregroundStyle(Color(white: 0.13))
         }
+        .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
         .preferredColorScheme(.light).statusBarHidden().persistentSystemOverlays(.hidden)
         .modifier(NotebookHingeObserver { status, _ in if status != .unavailable { posture = status } })
         .task {
@@ -197,7 +198,7 @@ struct VoiceNotes: View {
                 deck.stop()
                 if saving { feedback.push() }
             }
-        }.padding(.top, 4).padding(.horizontal, 1).background(Color(white: 0.1))
+        }.padding(.top, 4).padding(.horizontal, 1).background { Rectangle().fill(Color(white: 0.1)) }.clipped()
     }
 
     private func key(_ title: String, _ symbol: String, _ active: Bool, _ enabled: Bool, _ action: @escaping () -> Void) -> some View {

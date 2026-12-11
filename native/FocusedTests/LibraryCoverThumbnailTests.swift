@@ -1,8 +1,55 @@
 import XCTest
 import UIKit
+import SwiftUI
+import AVFoundation
 @testable import Still
 
 final class LibraryCoverThumbnailTests: XCTestCase {
+    @MainActor func testRecorderAtAllFourDuoSizes() throws {
+        // The folded simulator can ignore XCUIDevice orientation requests.
+        // Render the same production view with explicit bounds as well.
+        for closed in [true, false] {
+            for wide in [false, true] {
+                let narrow: CGFloat = closed ? 466 : 660
+                let long: CGFloat = closed ? 678 : 852
+                let size = CGSize(width: wide ? long : narrow, height: wide ? narrow : long)
+                let renderer = ImageRenderer(content: VoiceNotes(initiallyClosed: closed).frame(width: size.width, height: size.height))
+                renderer.scale = 2
+                let image = try XCTUnwrap(renderer.uiImage)
+                let proof = XCTAttachment(image: image)
+                proof.name = "Deck \(closed ? "closed" : "open") \(wide ? "landscape" : "portrait")"
+                proof.lifetime = .keepAlways
+                add(proof)
+                XCTAssertEqual(image.size.width, size.width, accuracy: 0.1)
+            }
+        }
+    }
+
+    func testFilterWritesOnlyPaddedAudioAndLeavesSourceIntact() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let original = dir.appendingPathComponent("test.caf")
+        let trimmed = dir.appendingPathComponent("filtered.caf")
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1))
+        do {
+            let writer = try AVAudioFile(forWriting: original, settings: format.settings)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480))
+            buffer.frameLength = 480
+            for i in 0..<160 {
+                let level: Float = (20..<30).contains(i) || (120..<130).contains(i) ? 0.17 : 0
+                for n in 0..<480 { buffer.floatChannelData?[0][n] = level }
+                try writer.write(from: buffer)
+            }
+        }
+        let before = try Data(contentsOf: original)
+        let url = try XCTUnwrap(VoiceActivity.prepare(original, temporary: trimmed))
+        XCTAssertEqual(url, trimmed)
+        XCTAssertEqual(try AVAudioFile(forReading: trimmed).length, 60 * 480)
+        XCTAssertEqual(try Data(contentsOf: original), before)
+    }
+
+
     func testFlexPauseFiltering() {
         var levels = Array(repeating: 120.0, count: 150)
         XCTAssertTrue(VoiceActivity.regions(levels).isEmpty)

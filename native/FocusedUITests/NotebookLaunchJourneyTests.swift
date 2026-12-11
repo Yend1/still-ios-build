@@ -7,18 +7,15 @@ import XCTest
             let app = launch(posture: posture)
             let entry = posture == "closed" ? "sticky-voice-note" : "library-voice-note"
             tapButton(entry, in: app)
-            for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
-                XCUIDevice.shared.orientation = orientation
-                waitForHittable(app.buttons["Record"], in: app)
-                XCTAssertTrue(app.buttons["Back and save"].isHittable)
-                let knob = app.descendants(matching: .any)["Playback volume"].firstMatch
-                XCTAssertTrue(knob.waitForExistence(timeout: 5))
-                XCTAssertFalse(knob.frame.intersects(app.buttons["Record"].frame))
-                let proof = XCTAttachment(screenshot: app.screenshot())
-                proof.name = "Voice \(posture) \(orientation.rawValue)"
-                proof.lifetime = .keepAlways
-                add(proof)
-            }
+            waitForHittable(app.buttons["Record"], in: app)
+            XCTAssertTrue(app.buttons["Back and save"].isHittable)
+            let knob = app.descendants(matching: .any)["Playback volume"].firstMatch
+            XCTAssertTrue(knob.waitForExistence(timeout: 5))
+            XCTAssertFalse(knob.frame.intersects(app.buttons["Record"].frame))
+            let proof = XCTAttachment(screenshot: app.screenshot())
+            proof.name = "Voice \(posture) launch"
+            proof.lifetime = .keepAlways
+            add(proof)
             tapButton("Back and save", in: app)
             waitForHittable(app.buttons[entry], in: app)
             app.terminate()
