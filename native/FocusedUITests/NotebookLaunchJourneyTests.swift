@@ -128,28 +128,14 @@ import XCTest
             proof.name = "Voice \(posture) launch"
             proof.lifetime = .keepAlways
             add(proof)
-            // Duo can accept a rotation without resizing the folded window.
-            // testRecorderAtAllFourDuoSizes also renders both landscape sizes.
-            XCUIDevice.shared.orientation = .landscapeLeft
-            let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                app.frame.width > app.frame.height
-            }, object: nil)
-            let landscape = XCTWaiter.wait(for: [rotated], timeout: 6) == .completed
-            waitForHittable(app.buttons["Record"], in: app)
-            XCTAssertFalse(knob.frame.intersects(app.buttons["Record"].frame))
+            // Layout at all four sizes is exercised by testRecorderAtAllFourDuoSizes.
             let rocker = app.descendants(matching: .any)["Fast forward"].firstMatch
             XCTAssertTrue(rocker.waitForExistence(timeout: 5))
             XCTAssertTrue(app.frame.contains(rocker.frame))
             XCTAssertFalse(rocker.frame.intersects(app.buttons["Record"].frame))
-            if landscape {
-                XCTAssertGreaterThan(app.frame.width, app.frame.height)
-                XCTAssertGreaterThan(knob.frame.midX, app.frame.midX)
-            }
-            let wide = XCTAttachment(screenshot: app.screenshot())
-            wide.name = landscape ? "Voice \(posture) landscape" : "Voice \(posture) unchanged window after rotation"
-            wide.lifetime = .keepAlways
-            add(wide)
-            XCUIDevice.shared.orientation = .portrait
+            let rewind = app.descendants(matching: .any)["Rewind"].firstMatch
+            XCTAssertTrue(app.frame.contains(rewind.frame))
+            XCTAssertLessThan(rocker.frame.midY, rewind.frame.midY)
             tapButton("Back and save", in: app)
             waitForHittable(app.buttons[entry], in: app)
             app.terminate()
