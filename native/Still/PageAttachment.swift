@@ -89,7 +89,7 @@ final class PendingPageAttachment {
     }
     deinit { try? FileManager.default.removeItem(at: temporary) }
 
-    static func prepare(from source: URL, for pageID: UUID) throws -> PendingPageAttachment {
+    static func prepare(from source: URL, for pageID: UUID, title: String? = nil) throws -> PendingPageAttachment {
         let access = source.startAccessingSecurityScopedResource()
         defer { if access { source.stopAccessingSecurityScopedResource() } }
         let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
@@ -106,7 +106,8 @@ final class PendingPageAttachment {
             guard size > 0 else { throw AttachmentFailure.empty }
             guard size <= SyncSnapshot.maximumAssetBytes else { throw AttachmentFailure.tooLarge }
             let audio = UTType(filenameExtension: source.pathExtension)?.conforms(to: .audio) == true
-            let item = PageAttachment(asset: UUID().uuidString + ".stillattachment", name: source.lastPathComponent,
+            let name = title.flatMap { PageAttachment.safe($0) ? $0 + "." + source.pathExtension : nil } ?? source.lastPathComponent
+            let item = PageAttachment(asset: UUID().uuidString + ".stillattachment", name: name,
                                       waveform: audio ? VoiceDeck.samples(file) : nil)
             return PendingPageAttachment(pageID: pageID, item: item, temporary: temp)
         } catch { try? FileManager.default.removeItem(at: temp); throw error }

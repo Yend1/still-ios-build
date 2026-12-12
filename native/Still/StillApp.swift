@@ -64,7 +64,7 @@ import LocalAuthentication
             }
             .tint(Palette.accent)
             .preferredColorScheme(.light)
-            .task { await store.loadForLaunch() }
+            .task { await store.loadForLaunch(); VoiceNoteNaming.shared.resume() }
             .onChange(of: !store.isLoading && phase == .active && store.library.preferences.appLock && !unlocked,
                       initial: true) { _, requiresUnlock in
                 if requiresUnlock && !attemptedAutomaticUnlock {
@@ -73,6 +73,7 @@ import LocalAuthentication
                 }
             }
             .onChange(of: phase) { _, value in
+                if value == .active { VoiceNoteNaming.shared.resume() }
                 privacyCover = value != .active
                 if value == .background {
                     authentication?.invalidate()

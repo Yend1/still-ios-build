@@ -7,13 +7,20 @@ struct DeckBrowser: View {
     @State private var deleting: DeckFile?
     @State private var name = ""
     @State private var search = ""
+    @AppStorage(VoiceNoteNaming.enabledKey) private var automaticTitles = true
     private var matches: [DeckFile] {
-        deck.recordings.filter { search.isEmpty || $0.url.lastPathComponent.localizedCaseInsensitiveContains(search) }
+        deck.recordings.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
     }
 
     var body: some View {
         NavigationStack {
             List {
+                if #available(iOS 26, *) {
+                    Toggle("Automatically name voice notes", isOn: $automaticTitles)
+                        .onChange(of: automaticTitles) { _, enabled in
+                            if !enabled { VoiceNoteNaming.shared.disable() }
+                        }
+                }
                 Section("Recordings") { rows(matches) }
             }
             .navigationTitle("Recordings").navigationBarTitleDisplayMode(.inline)
@@ -25,7 +32,7 @@ struct DeckBrowser: View {
                 Button("Cancel", role: .cancel) {}
             }
             .confirmationDialog("Delete this file?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { item in
-                Button("Delete \(item.url.lastPathComponent)", role: .destructive) { change(item, remove: true) }
+                Button("Delete \(item.name)", role: .destructive) { change(item, remove: true) }
             }
             .alert("Recordings", isPresented: Binding(get: { deck.error != nil }, set: { if !$0 { deck.error = nil } })) {
                 Button("OK") {}
@@ -40,7 +47,12 @@ struct DeckBrowser: View {
                     deck.select(file)
                     dismiss()
                 } label: {
-                    Label(file.url.lastPathComponent, systemImage: file.audio ? "waveform" : "doc")
+                    Label {
+                        VStack(alignment: .leading) {
+                            Text(file.name)
+                            Text(file.date, format: .dateTime.month().day().hour().minute()).font(.caption).foregroundStyle(.secondary)
+                        }
+                    } icon: { Image(systemName: file.audio ? "waveform" : "doc") }
                         .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 Menu {
@@ -59,10 +71,10 @@ struct DeckBrowser: View {
             if remove { try FileManager.default.removeItem(at: item.url) }
             else {
                 let target = try DeckFiles.destination(in: item.url.deletingLastPathComponent(), name: name, ext: item.url.pathExtension)
-                guard target != item.url else { return }
-                try FileManager.default.moveItem(at: item.url, to: target)
+                if target != item.url { try FileManager.default.moveItem(at: item.url, to: target) }
                 next = target
             }
+            VoiceNoteNaming.shared.forget(item.url)
             if deck.selected == item.url { deck.select(nil) } else { next = nil }
             Task { await deck.reload(prefer: next) }
         } catch { deck.error = error.localizedDescription }

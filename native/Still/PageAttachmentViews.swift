@@ -2,14 +2,14 @@ import SwiftUI
 import QuickLook
 
 struct PageVoicePicker: View {
-    let choose: (URL) -> Void
+    let choose: (DeckFile) -> Void
     @State private var clips: [DeckFile] = []
     @State private var loaded = false
     @State private var failure: String?
     var body: some View {
         List {
             ForEach(clips) { clip in
-                Button { choose(clip.url) } label: {
+                Button { choose(clip) } label: {
                     Label {
                         VStack(alignment: .leading) {
                             Text(clip.name)
@@ -21,11 +21,13 @@ struct PageVoicePicker: View {
             if let failure { Text(failure) }
             else if loaded && clips.isEmpty { Text("Record a voice note in Still to place it here.") }
         }
-        .task {
-            do { clips = try await Task.detached { try DeckFiles.list().filter(\.audio) }.value }
-            catch { failure = error.localizedDescription }
-            loaded = true
-        }
+        .onReceive(NotificationCenter.default.publisher(for: VoiceNoteNaming.changed)) { _ in Task { await refresh() } }
+        .task { await refresh() }
+    }
+    private func refresh() async {
+        do { clips = try await Task.detached { try DeckFiles.list().filter(\.audio) }.value }
+        catch { failure = error.localizedDescription }
+        loaded = true
     }
 }
 

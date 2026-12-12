@@ -5,8 +5,9 @@ import UniformTypeIdentifiers
 struct DeckFile: Identifiable, Equatable {
     let url: URL
     let date: Date
+    var title: String? = nil
     var id: URL { url }
-    var name: String { url.deletingPathExtension().lastPathComponent }
+    var name: String { title ?? url.deletingPathExtension().lastPathComponent }
     var audio: Bool { UTType(filenameExtension: url.pathExtension)?.conforms(to: .audio) == true }
 }
 
@@ -22,9 +23,10 @@ enum DeckFiles {
     static func list() throws -> [DeckFile] {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .creationDateKey, .contentModificationDateKey]
         let urls = try FileManager.default.contentsOfDirectory(at: directory(), includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)
+        let titles = UserDefaults.standard.dictionary(forKey: VoiceNoteNaming.titlesKey) as? [String: String] ?? [:]
         return urls.compactMap { url -> DeckFile? in
             guard let v = try? url.resourceValues(forKeys: keys), v.isRegularFile == true, v.isSymbolicLink != true else { return nil }
-            return DeckFile(url: url, date: v.creationDate ?? v.contentModificationDate ?? .distantPast)
+            return DeckFile(url: url, date: v.creationDate ?? v.contentModificationDate ?? .distantPast, title: titles[url.lastPathComponent])
         }.sorted { $0.date > $1.date }
     }
 
@@ -304,7 +306,10 @@ enum DeckMotion {
         mode = .ready
         elapsed = 0
         deactivate()
-        if let url = clip?.url { Task { await reload(prefer: url) } }
+        if let url = clip?.url {
+            VoiceNoteNaming.shared.enqueue(url)
+            Task { await reload(prefer: url) }
+        }
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {

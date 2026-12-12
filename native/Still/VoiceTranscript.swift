@@ -101,6 +101,7 @@ struct VoiceTranscript: View {
         .fullScreenCover(isPresented: $showRecorder, onDismiss: { Task { await refresh() } }) {
             VoiceNotes(initiallyClosed: closed, haptics: haptics)
         }
+        .onReceive(NotificationCenter.default.publisher(for: VoiceNoteNaming.changed)) { _ in Task { await refresh() } }
         .onDisappear { cancel() }
     }
 
@@ -147,7 +148,7 @@ struct VoiceTranscript: View {
 }
 
 @available(iOS 26, *)
-private enum LocalTranscript {
+enum LocalTranscript {
     static func recognize(url: URL, locale: Locale, filter: Bool) async throws -> String {
         try Task.checkCancellation()
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")

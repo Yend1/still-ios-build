@@ -84,6 +84,9 @@ struct VoiceNotes: View {
             feedback.prime()
             await deck.reload()
         }
+        .onReceive(NotificationCenter.default.publisher(for: VoiceNoteNaming.changed)) { _ in
+            Task { await deck.reload() }
+        }
         .onChange(of: phase) { _, value in
             if value == .background || (value != .active && deck.mode == .held) { deck.stop() }
             if value == .active && !deck.recording && !deck.waiting { Task { await deck.reload() } }
