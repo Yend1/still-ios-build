@@ -21,6 +21,7 @@ final class LibraryCoverThumbnailTests: XCTestCase {
                 proof.lifetime = .keepAlways
                 add(proof)
                 XCTAssertEqual(image.size.width, size.width, accuracy: 0.1)
+                XCTAssertEqual(image.size.height, size.height, accuracy: 0.1)
             }
         }
     }
