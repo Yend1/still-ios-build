@@ -138,7 +138,15 @@ import XCTest
         let library = launch(posture: "flat")
         let title = library.descendants(matching: .any)["notebook-title-Index"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 12))
-        if !title.isHittable { library.swipeUp() }
+        // A title behind the safe-area toolbar can still report isHittable.
+        let toolbarTop = library.buttons["New notebook"].frame.minY - 12
+        if !title.isHittable || title.frame.maxY > toolbarTop {
+            library.swipeUp()
+        }
+        let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            title.isHittable && title.frame.maxY <= toolbarTop
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 8), .completed)
         waitForHittable(title, in: library)
         title.doubleTap()
         let prompt = library.alerts["Rename notebook"]
