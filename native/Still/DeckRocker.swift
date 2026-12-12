@@ -10,15 +10,19 @@ struct DeckScan {
     let started: TimeInterval
     let resume: Bool
     static let maximum = 24.0
-    private static let ramp = 1.8
+    private static let initial = 10.0
+    private static let ramp = 0.45
 
     // Integrate speed from the touch timestamp so dropped frames can't
     // change the distance travelled or where release lands.
-    func position(at now: TimeInterval, duration: TimeInterval) -> (time: Double, speed: Double) {
+    func position(at now: TimeInterval, duration: TimeInterval, released: Bool = false) -> (time: Double, speed: Double) {
         let held = max(0, now - started)
         let rising = min(Self.ramp, held)
-        let speed = 2 + (Self.maximum - 2) * rising / Self.ramp
-        let distance = (2 + speed) * rising / 2 + (held - rising) * Self.maximum
+        let speed = Self.initial + (Self.maximum - Self.initial) * rising / Self.ramp
+        let travel = (Self.initial + speed) * rising / 2 + (held - rising) * Self.maximum
+        // Make short taps register on the whole-second display without
+        // jumping the reel on touch-down or imposing a delay before winding.
+        let distance = released ? max(1, travel) : travel
         let target = origin + (direction == .forward ? distance : -distance)
         return (min(duration, max(0, target)), speed)
     }
@@ -66,7 +70,7 @@ struct DeckRocker: View {
                         feedback.push()
                     }
                 }
-                .onEnded { _ in lift() })
+                .onEnded { _ in lift(released: true) })
             .onChange(of: touching) { _, down in if !down { lift() } }
             .onDisappear { lift() }
         }
@@ -74,10 +78,10 @@ struct DeckRocker: View {
         .allowsHitTesting(deck.canPlay || deck.scan != nil)
     }
 
-    private func lift() {
+    private func lift(released: Bool = false) {
         guard pressed != nil else { return }
         pressed = nil
-        deck.finishScan()
+        deck.finishScan(released: released)
         feedback.release()
     }
 

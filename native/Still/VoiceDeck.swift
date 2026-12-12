@@ -139,17 +139,17 @@ enum DeckMotion {
         return true
     }
 
-    func finishScan() {
+    func finishScan(released: Bool = true) {
         guard let scan, let player else { return }
-        updateScan(scan)
+        updateScan(scan, released: released)
         endScan()
         player.currentTime = elapsed
         sound(.release)
         if scan.resume && elapsed < duration { play() }
     }
 
-    private func updateScan(_ movement: DeckScan) {
-        let point = movement.position(at: ProcessInfo.processInfo.systemUptime, duration: duration)
+    private func updateScan(_ movement: DeckScan, released: Bool = false) {
+        let point = movement.position(at: ProcessInfo.processInfo.systemUptime, duration: duration, released: released)
         elapsed = point.time
         let moving = elapsed > 0 && elapsed < duration
         effects?.wind(moving ? point.speed / DeckScan.maximum : 0)

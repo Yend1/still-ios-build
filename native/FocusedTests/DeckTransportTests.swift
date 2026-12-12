@@ -6,12 +6,29 @@ final class DeckTransportTests: XCTestCase {
     func testRockerAccelerationBoundsAndDirection() {
         let forward = DeckScan(direction: .forward, origin: 50, started: 10, resume: false)
         let reverse = DeckScan(direction: .rewind, origin: 50, started: 10, resume: true)
-        XCTAssertEqual(forward.position(at: 10, duration: 100).speed, 2)
-        XCTAssertEqual(forward.position(at: 11.8, duration: 100).time, 73.4, accuracy: 0.001)
-        XCTAssertEqual(reverse.position(at: 12.8, duration: 100).time, 2.6, accuracy: 0.001)
+        XCTAssertEqual(forward.position(at: 10, duration: 100).speed, 10)
+        XCTAssertEqual(forward.position(at: 10, duration: 100).time, 50)
+        XCTAssertEqual(forward.position(at: 10.1, duration: 100).time, 51.15556, accuracy: 0.001)
+        XCTAssertEqual(reverse.position(at: 10.1, duration: 100).time, 48.84444, accuracy: 0.001)
+        XCTAssertEqual(forward.position(at: 10.45, duration: 100).speed, 24, accuracy: 0.001)
+        XCTAssertEqual(forward.position(at: 10.45, duration: 100).time, 57.65, accuracy: 0.001)
+        XCTAssertEqual(reverse.position(at: 11.45, duration: 100).time, 18.35, accuracy: 0.001)
         XCTAssertEqual(reverse.position(at: 13, duration: 100).speed, 24)
         XCTAssertEqual(reverse.position(at: 13, duration: 100).time, 0)
         XCTAssertEqual(forward.position(at: 13, duration: 100).time, 100)
+    }
+
+    func testBriefTapOnlyAppliesMinimumOnReleaseAndClampsAtEnds() {
+        let forward = DeckScan(direction: .forward, origin: 12, started: 0, resume: false)
+        let reverse = DeckScan(direction: .rewind, origin: 12, started: 0, resume: true)
+        XCTAssertLessThan(forward.position(at: 0.03, duration: 20).time, 13)
+        XCTAssertEqual(forward.position(at: 0.03, duration: 20, released: true).time, 13)
+        XCTAssertEqual(reverse.position(at: 0.03, duration: 20, released: true).time, 11)
+        XCTAssertEqual(forward.position(at: 0.03, duration: 12.4, released: true).time, 12.4)
+        let nearStart = DeckScan(direction: .rewind, origin: 0.3, started: 0, resume: false)
+        XCTAssertEqual(nearStart.position(at: 0.03, duration: 20, released: true).time, 0)
+        XCTAssertEqual(reverse.position(at: 0.2, duration: 20, released: true).time,
+                       reverse.position(at: 0.2, duration: 20).time)
     }
 
     @MainActor func testReleasePreservesPlaybackStateAndStopCancels() async throws {
@@ -33,7 +50,7 @@ final class DeckTransportTests: XCTestCase {
         XCTAssertFalse(deck.beginScan(.rewind))
         try await Task.sleep(nanoseconds: 120_000_000)
         deck.finishScan()
-        XCTAssertGreaterThan(deck.elapsed, 30)
+        XCTAssertGreaterThanOrEqual(deck.elapsed, 31)
         XCTAssertEqual(deck.mode, .paused)
         deck.play()
         XCTAssertEqual(deck.mode, .playing)
@@ -41,7 +58,7 @@ final class DeckTransportTests: XCTestCase {
         let origin = try XCTUnwrap(deck.scan).origin
         try await Task.sleep(nanoseconds: 120_000_000)
         deck.finishScan()
-        XCTAssertLessThan(deck.elapsed, origin)
+        XCTAssertLessThanOrEqual(deck.elapsed, origin - 1)
         XCTAssertEqual(deck.mode, .playing)
         XCTAssertTrue(deck.beginScan(.forward))
         deck.pressStop()
