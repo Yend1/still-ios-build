@@ -2,6 +2,29 @@ import SwiftUI
 import UIKit
 import CoreHaptics
 
+/// Use the same six-second revolution as the orange index on the reel.
+/// The slightly heavier spot passes once per turn, in either direction.
+struct ReelFeel: Equatable {
+    static let enabledKey = "voice.reelHaptics"
+    static let captureKey = "voice.recordingHaptics"
+    static let still = ReelFeel(level: 0, texture: 0, recording: false)
+    let level: Float
+    let texture: Float
+    let recording: Bool
+
+    static func moving(at seconds: Double, speed: Double, recording: Bool) -> Self {
+        guard speed > 0 else { return .still }
+        let rotation = seconds.truncatingRemainder(dividingBy: 6) * .pi / 3
+        let crest = pow(0.5 + 0.5 * cos(rotation), 10)
+        let wind = min(1, max(0, (speed - 1) / (DeckScan.maximum - 1)))
+        let force = recording ? 0.105 + 0.055 * crest : 0.19 + 0.22 * wind + 0.11 * crest
+        // Quantize to avoid sending redundant commands on every UI frame.
+        return Self(level: Float((force * 200).rounded() / 200),
+                    texture: recording ? 0.08 : Float(((0.16 + wind * 0.46) * 50).rounded() / 50),
+                    recording: recording)
+    }
+}
+
 @MainActor final class DeckFeedback: ObservableObject {
     var enabled = true
     private let latch = UIImpactFeedbackGenerator(style: .heavy)
@@ -10,6 +33,44 @@ import CoreHaptics
     func prime() { guard enabled else { return }; latch.prepare(); spring.prepare() }
     private var engine: CHHapticEngine?
     private var press: CHHapticPatternPlayer?
+    private var motor: CHHapticAdvancedPatternPlayer?
+    private var motion = ReelFeel.still
+
+    func spin(_ next: ReelFeel) {
+        if next.recording != motion.recording || next == .still { stopMotor() }
+        motion = next
+        guard next != .still, enabled else { return }
+        if engine == nil { preparePress() }
+        if press != nil { applyMotion() }
+    }
+
+    private func stopMotor() {
+        try? motor?.stop(atTime: CHHapticTimeImmediate)
+        motor = nil
+    }
+
+    private func applyMotion() {
+        guard enabled, let engine, motion != .still else { return }
+        do {
+            let ceiling: Float = motion.recording ? 0.16 : 0.52
+            if motor == nil {
+                let hum = CHHapticEvent(eventType: .hapticContinuous, parameters: [
+                    .init(parameterID: .hapticIntensity, value: ceiling),
+                    .init(parameterID: .hapticSharpness, value: 0.08)
+                ], relativeTime: 0, duration: 6)
+                let pattern = try CHHapticPattern(events: [hum], parameters: [])
+                let player = try engine.makeAdvancedPlayer(with: pattern)
+                player.loopEnabled = true
+                player.loopEnd = 6
+                try player.start(atTime: CHHapticTimeImmediate)
+                motor = player
+            }
+            try motor?.sendParameters([
+                .init(parameterID: .hapticIntensityControl, value: motion.level / ceiling, relativeTime: 0),
+                .init(parameterID: .hapticSharpnessControl, value: motion.texture - 0.08, relativeTime: 0)
+            ], atTime: CHHapticTimeImmediate)
+        } catch { stopMotor() }
+    }
 
     // Create the player before contact. Never wait for an engine on the touch path.
     func preparePress() {
@@ -22,6 +83,7 @@ import CoreHaptics
         engine.stoppedHandler = { [weak self, weak engine] _ in
             Task { @MainActor in
                 guard let self, let engine, self.engine === engine else { return }
+                self.motor = nil
                 self.press = nil
                 self.engine = nil
             }
@@ -48,12 +110,14 @@ import CoreHaptics
                     ], relativeTime: 0.007, duration: 0.033)
                     let pattern = try CHHapticPattern(events: [contact, body], parameters: [])
                     self.press = try engine.makePlayer(with: pattern)
+                    self.applyMotion()
                 } catch { self.suspend() }
             }
         })
     }
 
     func suspend() {
+        stopMotor()
         try? press?.stop(atTime: CHHapticTimeImmediate)
         press = nil
         engine?.stop(completionHandler: nil)

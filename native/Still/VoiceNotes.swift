@@ -14,11 +14,28 @@ struct VoiceNotes: View {
     @State private var browsing = false
     @State private var launched = false
     @AppStorage(DeckSounds.levelKey) private var effectsLevel = DeckSounds.defaultLevel
+    @AppStorage(ReelFeel.enabledKey) private var reelHaptics = true
+    @AppStorage(ReelFeel.captureKey) private var recordingHaptics = true
     @State private var reelAngle: Double?
     @GestureState private var handlingReel = false
     @State private var dragging = false
     @State private var position = 0.0
     @State private var resumeAfterDrag = false
+    private var allowRecordingFeedback: Bool { haptics && reelHaptics && recordingHaptics }
+    private var reelFeel: ReelFeel {
+        guard phase == .active, haptics, reelHaptics else { return .still }
+        if let scan = deck.scan {
+            guard deck.elapsed > 0, deck.elapsed < deck.duration else { return .still }
+            let speed = scan.position(at: ProcessInfo.processInfo.systemUptime, duration: deck.duration).speed
+            return .moving(at: deck.elapsed, speed: speed, recording: false)
+        }
+        switch deck.mode {
+        case .playing: return .moving(at: deck.elapsed, speed: 1, recording: false)
+        case .recording where recordingHaptics: return .moving(at: deck.elapsed, speed: 1, recording: true)
+        default: return .still
+        }
+    }
+
     private var closed: Bool { posture.map { $0 == .closed } ?? initiallyClosed }
     private var clips: [DeckFile] { deck.recordings }
     private var number: Int {
@@ -90,7 +107,8 @@ struct VoiceNotes: View {
             Task { await deck.reload() }
         }
         .onChange(of: effectsLevel) { _, level in deck.setEffectsLevel(level) }
-        .onChange(of: phase == .active && !deck.waiting && !deck.recording && haptics, initial: true) { _, ready in
+        .onChange(of: reelFeel, initial: true) { _, motion in feedback.spin(motion) }
+        .onChange(of: phase == .active && !deck.waiting && (!deck.recording || allowRecordingFeedback) && haptics, initial: true) { _, ready in
             feedback.enabled = haptics
             if ready { feedback.preparePress() } else { feedback.suspend() }
         }
@@ -110,7 +128,7 @@ struct VoiceNotes: View {
                 deck.prepareControls(level: effectsLevel)
             }
         }
-        .onDisappear { feedback.suspend(); deck.closeControls() }
+        .onDisappear { feedback.spin(.still); feedback.suspend(); deck.closeControls() }
         .sheet(isPresented: $browsing) { DeckBrowser(deck: deck) }
         .alert("Voice notes", isPresented: alerting) { Button("OK") {} } message: { Text(deck.error ?? "") }
     }
@@ -215,7 +233,7 @@ struct VoiceNotes: View {
                 let angle = atan2(Double(y), Double(x))
                 if let reelAngle {
                     let next = min(deck.duration, max(0, position + DeckMotion.delta(reelAngle, angle) * 3 / .pi))
-                    if Int(next * 2) != Int(position * 2) { feedback.tick(reel: true) }
+                    if reelHaptics && Int(next * 6) != Int(position * 6) { feedback.tick(reel: true) }
                     position = next
                     deck.scrub(to: next)
                 }
@@ -241,15 +259,18 @@ struct VoiceNotes: View {
 
     private var keys: some View {
         HStack(spacing: 3) {
-            key("Record", "circle.fill", deck.recording, !deck.recording && !deck.waiting && deck.scan == nil && !dragging, .record, deck.record)
-            key(deck.mode == .playing ? "Pause" : "Play", deck.mode == .playing ? "pause.fill" : "play.fill", deck.mode == .playing || deck.scan?.resume == true || resumeAfterDrag, deck.canPlay && !dragging, deck.mode == .playing ? .pause : .play, deck.play)
-            key("Stop", "square.fill", false, deck.mode != .ready || deck.waiting, nil) {
-                let saving = deck.recording
-                resumeAfterDrag = false
-                deck.pressStop()
-                if saving { feedback.push() }
+            key("Record", "circle.fill", deck.recording, !deck.recording && !deck.waiting && deck.scan == nil && !dragging, .record) {
+                deck.record(haptics: allowRecordingFeedback)
             }
+            key(deck.mode == .playing ? "Pause" : "Play", deck.mode == .playing ? "pause.fill" : "play.fill", deck.mode == .playing || deck.scan?.resume == true || resumeAfterDrag, deck.canPlay && !dragging, deck.mode == .playing ? .pause : .play, deck.play)
+            key("Stop", "square.fill", false, deck.mode != .ready || deck.waiting, .stop, stopTransport)
         }.padding(.top, 4).padding(.horizontal, 1).background { Rectangle().fill(Color(white: 0.1)) }.clipped()
+    }
+
+    private func stopTransport() {
+        resumeAfterDrag = false
+        deck.pressStop()
+        feedback.spin(.still)
     }
 
     private func key(_ title: String, _ symbol: String, _ active: Bool, _ enabled: Bool, _ click: StillDeckSound?, _ action: @escaping () -> Void) -> some View {
@@ -260,7 +281,8 @@ struct VoiceNotes: View {
                 Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7)
             }
         }.buttonStyle(DeckButtonStyle(feedback: feedback, engaged: active, onPress: {
-            if let click { deck.sound(click) }
+            if click == .stop { stopTransport() }
+            else if let click { deck.sound(click) }
         })).disabled(!enabled)
     }
 

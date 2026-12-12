@@ -3,6 +3,27 @@ import XCTest
 @testable import Still
 
 final class DeckTransportTests: XCTestCase {
+    func testReelFeelFollowsEachRevolutionAndSpeed() {
+        let resting = ReelFeel.moving(at: 0, speed: 0, recording: true)
+        XCTAssertEqual(resting, .still)
+        let record = ReelFeel.moving(at: 0, speed: 1, recording: true)
+        let play = ReelFeel.moving(at: 0, speed: 1, recording: false)
+        XCTAssertGreaterThan(record.level, 0)
+        XCTAssertLessThan(record.level, play.level)
+        XCTAssertEqual(record, ReelFeel.moving(at: 6, speed: 1, recording: true))
+        XCTAssertGreaterThan(record.level, ReelFeel.moving(at: 3, speed: 1, recording: true).level)
+        let winding = ReelFeel.moving(at: 0, speed: DeckScan.maximum, recording: false)
+        XCTAssertGreaterThan(winding.level, play.level)
+        XCTAssertGreaterThan(winding.texture, play.texture)
+        for i in 0...360 {
+            let seconds = Double(i) / 60
+            let forward = ReelFeel.moving(at: seconds, speed: 24, recording: false)
+            let backwards = ReelFeel.moving(at: 6 - seconds, speed: 24, recording: false)
+            XCTAssertEqual(forward, backwards)
+            XCTAssertLessThanOrEqual(forward.level, 0.52)
+        }
+    }
+
     func testRockerAccelerationBoundsAndDirection() {
         let forward = DeckScan(direction: .forward, origin: 50, started: 10, resume: false)
         let reverse = DeckScan(direction: .rewind, origin: 50, started: 10, resume: true)
@@ -87,7 +108,10 @@ final class DeckTransportTests: XCTestCase {
             let clip = samples()
             XCTAssertTrue(clip.prefix(1000).contains { abs($0) > 0.001 })
             XCTAssertTrue(clip.suffix(128).allSatisfy { $0 == 0 })
-            if effect == .stop { XCTAssertTrue(clip[1410..<1550].contains { abs($0) > 0.1 }) }
+            if effect == .stop {
+                XCTAssertTrue(clip.prefix(44).contains { abs($0) > 0.1 })
+                XCTAssertTrue(clip[1410..<1550].contains { abs($0) > 0.1 })
+            }
         }
         func crossings() -> Int {
             let s = samples()

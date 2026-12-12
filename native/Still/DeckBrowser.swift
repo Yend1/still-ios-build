@@ -9,6 +9,8 @@ struct DeckBrowser: View {
     @State private var search = ""
     @AppStorage(VoiceNoteNaming.enabledKey) private var automaticTitles = true
     @AppStorage(DeckSounds.levelKey) private var effectsLevel = DeckSounds.defaultLevel
+    @AppStorage(ReelFeel.enabledKey) private var reelHaptics = true
+    @AppStorage(ReelFeel.captureKey) private var recordingHaptics = true
     private var matches: [DeckFile] {
         deck.recordings.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
     }
@@ -35,6 +37,16 @@ struct DeckBrowser: View {
                         })
                         .accessibilityLabel("Mechanical sounds")
                         .onChange(of: effectsLevel) { _, level in deck.setEffectsLevel(level) }
+                    }
+                }
+                Section {
+                    Toggle("Reel haptics", isOn: $reelHaptics)
+                    if reelHaptics {
+                        Toggle("While recording", isOn: $recordingHaptics)
+                    }
+                } footer: {
+                    if reelHaptics && recordingHaptics {
+                        Text("The microphone may pick up vibration or system sounds. Turn off While recording for a quieter take.")
                     }
                 }
                 Section("Recordings") { rows(matches) }

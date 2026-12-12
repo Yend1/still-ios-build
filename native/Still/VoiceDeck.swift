@@ -93,6 +93,7 @@ enum DeckMotion {
     private var player: AVAudioPlayer?
     private var timer: Timer?
     private var ownsSession = false
+    private var restoreOutput: Task<Void, Never>?
     private var request = UUID()
     private var reloadID = UUID()
     private var waveform: Task<Void, Never>?
@@ -110,6 +111,7 @@ enum DeckMotion {
     }
 
     func closeControls() {
+        restoreOutput?.cancel()
         effects?.close()
         effects = nil
         stop()
@@ -249,15 +251,12 @@ enum DeckMotion {
         } else if let player { elapsed = player.currentTime }
     }
 
-    private func activate(input: Bool) throws {
+    private func activatePlayback() throws {
         let session = AVAudioSession.sharedInstance()
-        if input {
-            try session.setCategory(.record, mode: .default)
-            try session.setAllowHapticsAndSystemSoundsDuringRecording(false)
-        } else if effects != nil && session.category == .playback {
-            // The recorder's output engine owns the session during playback.
+        if effects != nil && (session.category == .playback || session.category == .playAndRecord) {
             return
-        } else { try session.setCategory(.playback, mode: .default) }
+        }
+        try session.setCategory(.playback, mode: .default)
         try session.setActive(true)
         ownsSession = true
     }
@@ -265,12 +264,23 @@ enum DeckMotion {
     private func deactivate() {
         timer?.invalidate()
         timer = nil
+        // Return to playback only after the click has rendered. Never tear
+        // down the graph in the middle of a new take, seek or playback.
+        if effects != nil && AVAudioSession.sharedInstance().category == .playAndRecord {
+            restoreOutput?.cancel()
+            restoreOutput = Task { [weak self] in
+                do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+                guard let self, !self.waiting, !self.recording, self.mode != .playing,
+                      self.scan == nil else { return }
+                self.effects?.prepare()
+            }
+        }
         guard ownsSession else { return }
         ownsSession = false
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    func record() {
+    func record(haptics: Bool) {
         guard !waiting, !recording, scan == nil else { return }
         stop()
         waiting = true
@@ -284,10 +294,11 @@ enum DeckMotion {
                 error = "Allow microphone access for Still in Settings to record a voice note."
                 return
             }
-            await effects?.silenceForCapture()
-            guard token == request else { return }
-            waiting = false
             do {
+                guard let effects else { throw CocoaError(.fileWriteUnknown) }
+                try await effects.prepareForCapture(haptics: haptics)
+                guard token == request else { return }
+                waiting = false
                 let format = DateFormatter()
                 format.dateFormat = "yyyy-MM-dd HH.mm.ss"
                 let stem = "Voice " + format.string(from: Date())
@@ -296,13 +307,14 @@ enum DeckMotion {
                 if FileManager.default.fileExists(atPath: url.path) {
                     url = folder.appendingPathComponent(stem + " " + UUID().uuidString + ".m4a")
                 }
-                try activate(input: true)
                 let mic = try AVAudioRecorder(url: url, settings: [
                     AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100.0,
                     AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 96000
                 ])
                 try startCapture(mic)
             } catch {
+                guard token == request else { return }
+                waiting = false
                 deactivate()
                 effects?.prepare()
                 self.error = "Recording couldn’t start. " + error.localizedDescription
@@ -364,7 +376,7 @@ enum DeckMotion {
             return
         }
         do {
-            try activate(input: false)
+            try activatePlayback()
             if elapsed >= duration { scrub(to: 0) }
             guard player.play() else { throw CocoaError(.fileReadUnknown) }
             mode = .playing
@@ -373,9 +385,11 @@ enum DeckMotion {
     }
 
     func pressStop() {
-        let wasRecording = recording
+        // Touch-down and the accessibility action share this idempotent path.
+        guard mode != .ready || waiting else { return }
+        if mode == .recording { recorder?.pause() }
+        if !waiting { effects?.strike(.stop) }
         stop()
-        if !wasRecording { sound(.stop) }
     }
 
     func stop() {
@@ -392,7 +406,7 @@ enum DeckMotion {
         mode = .ready
         elapsed = 0
         deactivate()
-        if clip != nil || wasWaiting { effects?.prepare(afterStop: clip != nil) }
+        if wasWaiting { effects?.prepare() }
         if let url = clip?.url {
             VoiceNoteNaming.shared.enqueue(url)
             Task { await reload(prefer: url) }

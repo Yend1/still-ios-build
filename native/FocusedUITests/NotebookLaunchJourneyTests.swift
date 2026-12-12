@@ -85,7 +85,10 @@ import XCTest
         XCTAssertGreaterThanOrEqual(recorded, after.start - before.end - omitted - 1.25)
         XCTAssertLessThanOrEqual(recorded, after.end - before.start - omitted + 1.25)
         let stop = app.buttons["Stop"]
-        stop.tap()
+        // Stop must cut off the take on contact, even if the user keeps
+        // the key depressed. A release-only action adds four seconds.
+        let stopHold = 4.0
+        stop.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: stopHold)
         let stoppedBy = ProcessInfo.processInfo.systemUptime
         waitForHittable(app.buttons["Play"], in: app)
         let duration = try seconds()
@@ -107,7 +110,7 @@ import XCTest
         XCTAssertTrue(app.buttons["Play"].isEnabled)
         // Check the file over the entire measured interval, including both holds.
         // The last UI counter sample can lag the audio clock during a busy frame.
-        XCTAssertLessThanOrEqual(Double(duration - before.seconds), stoppedBy - before.start - omitted + 1.25)
+        XCTAssertLessThanOrEqual(Double(duration - before.seconds), stoppedBy - before.start - omitted - stopHold + 1.25)
     }
 
     func testVoiceRecorderFromBothDesks() {
