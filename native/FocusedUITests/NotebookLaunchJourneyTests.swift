@@ -92,6 +92,20 @@ import XCTest
         XCTAssertGreaterThan(duration, before.seconds)
         XCTAssertGreaterThanOrEqual(duration, after.seconds - 1)
         XCTAssertLessThanOrEqual(Double(duration - after.seconds), stoppedBy - after.start + 1.25)
+        // Use real touches on each end rather than the VoiceOver skip action.
+        let forward = app.descendants(matching: .any)["Fast forward"].firstMatch
+        let backward = app.descendants(matching: .any)["Rewind"].firstMatch
+        XCTAssertTrue(forward.waitForExistence(timeout: 5))
+        XCTAssertTrue(backward.exists)
+        let middle = CGVector(dx: 0.5, dy: 0.5)
+        forward.coordinate(withNormalizedOffset: middle).press(forDuration: 0.65)
+        let advanced = try seconds()
+        XCTAssertGreaterThan(advanced, 0)
+        XCTAssertLessThanOrEqual(advanced, duration)
+        XCTAssertTrue((display.value as? String)?.hasPrefix("PAUSED") == true)
+        backward.coordinate(withNormalizedOffset: middle).press(forDuration: 0.85)
+        XCTAssertLessThan(try seconds(), advanced)
+        XCTAssertTrue(app.buttons["Play"].isEnabled)
     }
 
     func testVoiceRecorderFromBothDesks() {

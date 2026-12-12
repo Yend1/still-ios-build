@@ -9,7 +9,7 @@ enum { sampleRate = 44100, tail = 6615, soundCount = StillDeckSoundRestart + 1 }
 
 static void impact(float *clip, float offset, float pitch, float energy, float decay) {
     unsigned seed = (unsigned)pitch + 1;
-    float last = 0;
+    float last = 0, surface = 0;
     int start = (int)(offset * sampleRate);
     for (int i = start; i < tail; i++) {
         float t = (i - start) / (float)sampleRate;
@@ -18,8 +18,10 @@ static void impact(float *clip, float offset, float pitch, float energy, float d
         float contact = (noise - last) * expf(-t * 700);
         last = noise;
         float p = 2 * M_PI * pitch * t;
-        float body = .56f * sinf(p) + .30f * sinf(p * 2.83f) + .14f * sinf(p * 5.17f);
-        clip[i] += energy * (.42f * contact + body * expf(-t / decay));
+        surface += (noise - surface) * .36f;
+        float body = .39f * sinf(p) + .23f * sinf(p * 2.83f) + .14f * sinf(p * 5.17f);
+        clip[i] += energy * (.32f * contact + 1.1f * surface * expf(-t / decay)
+                              + body * expf(-t / (decay * .64f)));
     }
 }
 
@@ -29,7 +31,8 @@ static void impact(float *clip, float offset, float pitch, float energy, float d
     _Atomic(unsigned) _command;
     unsigned _lastCommand;
     int _cursor, _sound;
-    float _phase, _motor;
+    unsigned _seed;
+    float _phase, _motor, _low, _base;
 }
 
 - (instancetype)init {
@@ -71,7 +74,8 @@ static void impact(float *clip, float offset, float pitch, float energy, float d
 // Called only before starting or after stopping the output engine.
 - (void)reset {
     _cursor = tail;
-    _motor = _phase = 0;
+    _motor = _phase = _low = _base = 0;
+    _seed = 43;
     _lastCommand = atomic_load(&_command);
     self.speed = 0;
 }
@@ -100,10 +104,16 @@ static void impact(float *clip, float offset, float pitch, float energy, float d
                 self->_motor += (target - self->_motor) * .003f;
                 if (self->_motor < .0001f && target == 0) self->_motor = 0;
                 float p = self->_phase;
-                float hum = sinf(p) + .35f * sinf(3*p) + .18f * sinf(7*p);
-                value += hum * .043f * sqrtf(self->_motor);
+                // A little bearing friction keeps the motor from sounding like a pure tone.
+                self->_seed = 1664525u * self->_seed + 1013904223u;
+                float noise = ((self->_seed >> 8) / 8388608.f) - 1.f;
+                self->_low += (noise - self->_low) * (.065f + .21f * self->_motor);
+                self->_base += (self->_low - self->_base) * .045f;
+                float friction = (self->_low - self->_base) * (.8f + .2f * sinf(p * .25f));
+                float hum = .19f * sinf(p) + .09f * sinf(3*p) + .033f * sinf(7*p);
+                value += (hum + 2.1f * friction) * .047f * sqrtf(self->_motor);
                 p += 2 * M_PI * (110 + 325 * self->_motor) / sampleRate;
-                self->_phase = p >= 2 * M_PI ? p - 2 * M_PI : p;
+                self->_phase = p >= 8 * M_PI ? p - 8 * M_PI : p;
             }
             out[i] = value * gain;
         }
