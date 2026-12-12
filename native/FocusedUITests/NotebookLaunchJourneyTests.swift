@@ -42,6 +42,42 @@ import XCTest
         XCTAssertGreaterThan(clip.frame.midY, y + 30)
     }
 
+    func testHoldingRecordingDiscExcludesHeldTimeFromSavedTake() throws {
+        let app = launch(posture: "closed")
+        tapButton("sticky-voice-note", in: app)
+        tapButton("Record", in: app)
+        let permission = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        if permission.waitForExistence(timeout: 2) {
+            let allow = permission.buttons.matching(NSPredicate(format: "label IN %@", ["Allow", "OK"])).firstMatch
+            if allow.exists { allow.tap() }
+        }
+        let disc = app.buttons["Recording disc"].firstMatch
+        waitForHittable(disc, in: app)
+        let display = app.descendants(matching: .any)["Recorder display"].firstMatch
+        func seconds() throws -> Int {
+            let fields = try XCTUnwrap(display.value as? String).components(separatedBy: ", ")
+            let clock = try XCTUnwrap(fields.dropFirst().first)
+            let numbers = clock.split(separator: ":").compactMap { Int($0) }
+            return try XCTUnwrap(numbers.first) * 60 + (try XCTUnwrap(numbers.last))
+        }
+        let before = try seconds()
+        let start = Date()
+        disc.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 4)
+        XCTAssertEqual(disc.value as? String, "Recording")
+        disc.coordinate(withNormalizedOffset: CGVector(dx: 0.81, dy: 0.53)).press(forDuration: 3)
+        XCTAssertEqual(disc.value as? String, "Recording")
+        let resumed = try seconds()
+        let running = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (try? seconds()).map { $0 > resumed } ?? false
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [running], timeout: 5), .completed)
+        tapButton("Stop", in: app)
+        waitForHittable(app.buttons["Play"], in: app)
+        let duration = try seconds()
+        XCTAssertGreaterThan(duration, before)
+        XCTAssertEqual(Double(duration - before), Date().timeIntervalSince(start) - 7, accuracy: 2.8)
+    }
+
     func testVoiceRecorderFromBothDesks() {
         defer { XCUIDevice.shared.orientation = .portrait }
         for posture in ["flat", "closed"] {

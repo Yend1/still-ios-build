@@ -75,7 +75,7 @@ enum DeckMotion {
 }
 
 @MainActor final class VoiceDeck: NSObject, ObservableObject, AVAudioRecorderDelegate, AVAudioPlayerDelegate {
-    enum Mode: String { case ready, recording, playing, paused }
+    enum Mode: String { case ready, recording, held, playing, paused }
     @Published private(set) var mode: Mode = .ready
     @Published private(set) var files: [DeckFile] = []
     @Published private(set) var selected: URL?
@@ -93,7 +93,8 @@ enum DeckMotion {
     private var scan = UUID()
     private var waveform: Task<Void, Never>?
     var recordings: [DeckFile] { files.filter(\.audio) }
-    var recording: Bool { mode == .recording }
+    private var reelContact: UUID?
+    var recording: Bool { mode == .recording || mode == .held }
     var canPlay: Bool { selected != nil && !waiting && !recording }
 
     func reload(prefer: URL? = nil) async {
@@ -173,6 +174,7 @@ enum DeckMotion {
 
     private func tick() {
         if let recorder {
+            guard mode == .recording else { return }
             elapsed = recorder.currentTime
             recorder.updateMeters()
             levels.append(CGFloat(max(0, min(1, (recorder.averagePower(forChannel: 0) + 55) / 55))))
@@ -223,20 +225,54 @@ enum DeckMotion {
                     AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100.0,
                     AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 96000
                 ])
-                mic.isMeteringEnabled = true
-                mic.delegate = self
-                guard mic.record() else { throw CocoaError(.fileWriteUnknown) }
-                waveform?.cancel()
-                recorder = mic
-                player = nil
-                selected = nil
-                elapsed = 0
-                duration = 0
-                levels = []
-                mode = .recording
-                startClock()
+                try startCapture(mic)
             } catch { deactivate(); self.error = "Recording couldn’t start. " + error.localizedDescription }
         }
+    }
+
+    func startCapture(_ mic: AVAudioRecorder) throws {
+        mic.isMeteringEnabled = true
+        mic.delegate = self
+        guard mic.record() else { throw CocoaError(.fileWriteUnknown) }
+        waveform?.cancel()
+        recorder = mic
+        player = nil
+        selected = nil
+        elapsed = 0
+        duration = 0
+        levels = []
+        mode = .recording
+        startClock()
+    }
+
+    @discardableResult func holdReel() -> UUID? {
+        guard mode == .recording, let recorder else { return nil }
+        elapsed = recorder.currentTime
+        recorder.pause()
+        timer?.invalidate()
+        timer = nil
+        let contact = UUID()
+        reelContact = contact
+        mode = .held
+        return contact
+    }
+
+    func releaseReel(_ contact: UUID, cancelled: Bool) {
+        guard mode == .held, reelContact == contact, let recorder else { return }
+        reelContact = nil
+        if cancelled { stop(); return }
+        guard recorder.record() else {
+            stop()
+            error = "Recording couldn’t resume. Check the saved take in Recordings."
+            return
+        }
+        mode = .recording
+        startClock()
+    }
+
+    func toggleReelForAccessibility() {
+        if let reelContact { releaseReel(reelContact, cancelled: false) }
+        else { holdReel() }
     }
 
     func play() {
@@ -257,6 +293,7 @@ enum DeckMotion {
     }
 
     func stop() {
+        reelContact = nil
         request = UUID()
         waiting = false
         let clip = recorder

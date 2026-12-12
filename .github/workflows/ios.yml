@@ -31,13 +31,13 @@ jobs:
         run: |
           bash scripts/build-ios-device.sh
           mkdir -p dist
-          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-53-unsigned.ipa
+          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-54-unsigned.ipa
           cp native/build/device.*/device-build.json dist/
-          unzip -tq dist/Still-Build-53-unsigned.ipa
-          cd dist && shasum -a 256 Still-Build-53-unsigned.ipa > SHA256SUMS.txt
+          unzip -tq dist/Still-Build-54-unsigned.ipa
+          cd dist && shasum -a 256 Still-Build-54-unsigned.ipa > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Still-Build-53
+          name: Still-Build-54
           path: dist/
           if-no-files-found: error
           retention-days: 3
@@ -85,7 +85,8 @@ jobs:
           elif [[ "${{ inputs.task }}" == desk-voice-* ]]; then
           test_args+=(-only-testing:StillFocusedTests/LibraryCoverThumbnailTests -only-testing:StillFocusedTests/PositionedTextTests
                      -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testVoiceRecorderFromBothDesks
-                     -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testPlaceMoveAndPlayVoiceNote)
+                     -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testPlaceMoveAndPlayVoiceNote
+                     -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testHoldingRecordingDiscExcludesHeldTimeFromSavedTake)
           elif [[ "${{ inputs.task }}" == desk-import-update ]]; then
             test_args+=(-only-testing:StillFocusedTests/ImportedWritingExtentTests
                        -only-testing:StillFocusedTests/PencilShapeHoldTests)

@@ -85,7 +85,7 @@ struct VoiceNotes: View {
             await deck.reload()
         }
         .onChange(of: phase) { _, value in
-            if value == .background { deck.stop() }
+            if value == .background || (value != .active && deck.mode == .held) { deck.stop() }
             if value == .active && !deck.recording && !deck.waiting { Task { await deck.reload() } }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { note in
@@ -124,7 +124,7 @@ struct VoiceNotes: View {
     }
 
     private var display: some View {
-        RecorderReadout(status: deck.waiting ? "MIC" : (deck.recording ? "REC" : deck.mode.rawValue.uppercased()),
+        RecorderReadout(status: deck.waiting ? "MIC" : (deck.mode == .held ? "PAUSED" : deck.recording ? "REC" : deck.mode.rawValue.uppercased()),
                        seconds: deck.mode == .ready ? deck.duration : deck.elapsed, number: number)
     }
 
@@ -145,7 +145,21 @@ struct VoiceNotes: View {
             .shadow(color: .black.opacity(0.7), radius: 1, y: -1).shadow(color: .white, radius: 1, y: 1)
     }
 
-    private func reel(_ d: CGFloat) -> some View {
+    @ViewBuilder private func reel(_ d: CGFloat) -> some View {
+        if deck.recording {
+            DeckReel(angle: reduced ? 0 : deck.elapsed * 60, number: number)
+                .frame(width: d, height: d)
+                .overlay { RecordingReelTouch(deck: deck) }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Recording disc")
+                .accessibilityValue(deck.mode == .held ? "Paused" : "Recording")
+                .accessibilityHint("Hold to pause. Lift to resume the same take.")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { deck.toggleReelForAccessibility() }
+        } else { playbackReel(d) }
+    }
+
+    private func playbackReel(_ d: CGFloat) -> some View {
         DeckReel(angle: reduced ? 0 : deck.elapsed * 60, number: number)
             .frame(width: d, height: d).contentShape(Circle())
             .gesture(DragGesture(minimumDistance: 3).onChanged { v in
