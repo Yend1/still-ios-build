@@ -86,6 +86,17 @@ struct NotePage: Identifiable, Codable, Equatable {
     // template layout even when its dimensions happen to match this device.
     var sizing: PageSizing? = nil
     var writingHeight: Double? = nil
+    // Optional so existing libraries and backups keep their numbered pages.
+    var customName: String? = nil
+
+    func displayName(at index: Int) -> String {
+        customName ?? "Page \(index + 1)"
+    }
+
+    mutating func rename(_ value: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        customName = trimmed.isEmpty ? nil : trimmed
+    }
 
     /// Project the selected photo into the renderer's paper slot. The saved
     /// document keeps its source references, navigation, and layer visibility.

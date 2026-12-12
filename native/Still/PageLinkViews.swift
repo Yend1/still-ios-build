@@ -81,7 +81,7 @@ struct PageLinkPicker: View {
                                 Button {
                                     place(.init(sourcePageID: sourcePageID, action: .add(targetBookID: book.id, targetPageID: page.id)))
                                 } label: {
-                                    HStack { Text("Page \(index + 1)"); Spacer(); if isSource { Text("Current page").foregroundStyle(.secondary) } }
+                                    HStack { Text(page.displayName(at: index)); Spacer(); if isSource { Text("Current page").foregroundStyle(.secondary) } }
                                 }
                                 .disabled(isSource)
                                 .accessibilityIdentifier("link-page-" + page.id.uuidString)

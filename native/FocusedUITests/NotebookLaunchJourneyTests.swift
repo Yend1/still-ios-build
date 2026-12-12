@@ -113,6 +113,49 @@ import XCTest
         XCTAssertLessThanOrEqual(Double(duration - before.seconds), stoppedBy - before.start - omitted - stopHold + 1.25)
     }
 
+    func testDoubleTapPageNameAndNotebookName() throws {
+        continueAfterFailure = false
+        let editor = launchNotebookApp()
+        tapButton("Page overview", in: editor)
+        let page = editor.descendants(matching: .any)["page-title-2"].firstMatch
+        waitForHittable(page, in: editor)
+        page.doubleTap()
+        let rename = editor.alerts["Rename page"]
+        XCTAssertTrue(rename.waitForExistence(timeout: 5))
+        let field = rename.textFields.firstMatch
+        field.tap()
+        field.typeText("Planning")
+        rename.buttons["Save"].tap()
+        waitForHittable(page, in: editor)
+        XCTAssertEqual(page.label, "Planning")
+        XCTAssertEqual(editor.descendants(matching: .any)["page-title-1"].firstMatch.label, "Page 1")
+        page.tap()
+        XCTAssertTrue(page.waitForNonExistence(timeout: 5))
+        showTools(in: editor)
+        XCTAssertEqual(editor.buttons["Page overview"].firstMatch.value as? String, "Page 2 of 2")
+        editor.terminate()
+
+        let library = launch(posture: "flat")
+        let title = library.descendants(matching: .any)["notebook-title-Index"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 12))
+        if !title.isHittable { library.swipeUp() }
+        waitForHittable(title, in: library)
+        title.doubleTap()
+        let prompt = library.alerts["Rename notebook"]
+        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+        let name = prompt.textFields.firstMatch
+        name.tap()
+        name.typeText(" notes")
+        let expected = try XCTUnwrap(name.value as? String)
+        XCTAssertNotEqual(expected, "Index")
+        prompt.buttons["Save"].tap()
+        let renamed = library.buttons["Open " + expected].firstMatch
+        XCTAssertTrue(renamed.waitForExistence(timeout: 5))
+        if !renamed.isHittable { library.swipeUp() }
+        renamed.tap()
+        showTools(in: library)
+    }
+
     func testVoiceRecorderFromBothDesks() {
         defer { XCUIDevice.shared.orientation = .portrait }
         for posture in ["flat", "closed"] {

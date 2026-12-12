@@ -5,6 +5,28 @@ import AVFoundation
 @testable import Still
 
 final class LibraryCoverThumbnailTests: XCTestCase {
+    func testPageNamesSurviveMoveSaveAndSearchWithoutRenamingNotebook() throws {
+        var book = Notebook(title: "Index", pages: [NotePage(), NotePage()])
+        let legacy = try JSONEncoder().encode(book)
+        book = try JSONDecoder().decode(Notebook.self, from: legacy)
+        XCTAssertEqual(book.pages.first?.displayName(at: 0), "Page 1")
+        let id = book.pages[0].id
+        book.pages[0].rename("  Caf\u{e9} visit  ")
+        book.pages.swapAt(0, 1)
+        let data = try JSONEncoder().encode(book)
+        var decoded = try JSONDecoder().decode(Notebook.self, from: data)
+        XCTAssertEqual(decoded.title, "Index")
+        XCTAssertEqual(decoded.pages[0].displayName(at: 0), "Page 1")
+        XCTAssertEqual(decoded.pages[1].displayName(at: 1), "Caf\u{e9} visit")
+        let search = NotebookSearch.scan(.init(query: "Cafe", books: [decoded], locked: []))
+        XCTAssertEqual(search.pages.hits.first?.pageID, id)
+        XCTAssertTrue(search.matchingIDs.contains(decoded.id))
+        let hidden = NotebookSearch.scan(.init(query: "Cafe", books: [decoded], locked: [decoded.id]))
+        XCTAssertTrue(hidden.matchingIDs.isEmpty)
+        decoded.pages[1].rename("")
+        XCTAssertEqual(decoded.pages[1].displayName(at: 1), "Page 2")
+    }
+
     @MainActor func testRecorderAtAllFourDuoSizes() throws {
         // The folded simulator can ignore XCUIDevice orientation requests.
         // Render the same production view with explicit bounds as well.

@@ -273,17 +273,7 @@ struct LibraryView: View {
                     }
                     LazyVGrid(columns: layout.columns, spacing: 24) {
                         ForEach(books) { book in
-                            Button { openLibraryItem(book) } label: {
-                                if layout == .list {
-                                    HStack(spacing: 16) { LibraryCoverView(book: book, assets: store.assets, locked: locked?.contains(book.id), renderer: thumbnailRenderer).frame(width: 56, height: 76); VStack(alignment: .leading) { Text(book.title).font(.system(size: 19, design: .serif)); Text(pageCaption(book)).font(.caption).foregroundStyle(Palette.muted) }; Spacer(); if book.favorite { Image(systemName: "star.fill").font(.caption).foregroundStyle(Palette.accent) } }
-                                } else {
-                                    VStack(alignment: .leading, spacing: 13) {
-                                        LibraryCoverView(book: book, assets: store.assets, locked: locked?.contains(book.id), renderer: thumbnailRenderer).aspectRatio(0.72, contentMode: .fit)
-                                        Text(book.title).font(.system(size: 17, design: .serif)).lineLimit(1)
-                                        HStack { Text(pageCaption(book)); Spacer(); if book.favorite { Image(systemName: "star.fill") } }.font(.system(size: 10)).foregroundStyle(Palette.muted)
-                                    }
-                                }
-                            }.buttonStyle(.plain).accessibilityLabel("Open \(book.title)").contextMenu {
+                            libraryItem(book, locked: locked?.contains(book.id)).contextMenu {
                                 if book.deletedAt != nil {
                                     Button("Restore", systemImage: "arrow.uturn.backward") { store.edit(book.id) { $0.deletedAt = nil } }
                                 } else {
@@ -619,6 +609,40 @@ struct LibraryView: View {
     private func moveFolder(_ id: UUID, to parentID: UUID?) {
         do { try store.moveFolder(id, to: parentID) } catch { store.error = error.localizedDescription }
     }
+    @ViewBuilder private func libraryItem(_ book: Notebook, locked: Bool?) -> some View {
+        let cover = Button { openLibraryItem(book) } label: {
+            LibraryCoverView(book: book, assets: store.assets, locked: locked, renderer: thumbnailRenderer)
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel("Open \(book.title)")
+        let title = RenamableTitle(name: book.title, canRename: locked == false && book.deletedAt == nil,
+                                   open: { openLibraryItem(book) }) { name in
+            guard !name.isEmpty, !NotebookPIN.isLocked(book.id),
+                  let latest = store.notebook(book.id), latest.deletedAt == nil else { return }
+            store.edit(book.id) { $0.title = name }
+            store.flushNavigationEdits()
+        }
+        let caption = HStack {
+            Text(pageCaption(book))
+            Spacer()
+            if book.favorite { Image(systemName: "star.fill") }
+        }.foregroundStyle(Palette.muted).contentShape(Rectangle()).onTapGesture { openLibraryItem(book) }
+        if layout == .list {
+            HStack(spacing: 16) {
+                cover.frame(width: 56, height: 76)
+                VStack(alignment: .leading) {
+                    title.font(.system(size: 19, design: .serif)).lineLimit(2)
+                    caption.font(.caption)
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                cover.aspectRatio(0.72, contentMode: .fit)
+                title.font(.system(size: 17, design: .serif)).lineLimit(1)
+                caption.font(.system(size: 10))
+            }
+        }
+    }
+
     private func pageCaption(_ book: Notebook) -> String {
         book.pages.isEmpty ? "No pages" : "Page \(book.coverPageIndex + 1) of \(book.pages.count)"
     }

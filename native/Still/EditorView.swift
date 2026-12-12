@@ -459,15 +459,10 @@ enum NotebookToolbarTool: Equatable {
             List {
                 if marked.isEmpty { ContentUnavailableView("No bookmarks", systemImage: "bookmark") }
                 ForEach(marked, id: \.element.id) { position, page in
-                    Button { openPage(page.id); panel = nil } label: {
-                        HStack(spacing: 16) {
-                            LibraryPageThumbnail(bookID: bookID, page: page, assets: store.assets).frame(width: 48, height: 64)
-                            VStack(alignment: .leading, spacing: 7) {
-                                Text("Page \(position + 1)").font(.system(size: 21, design: .serif))
-                                if !page.text.isEmpty { Text(page.text).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
-                            }
-                        }
-                    }.buttonStyle(.plain).accessibilityLabel("Open bookmarked page \(position + 1)")
+                    PageNameRow(store: store, bookID: bookID, page: page, index: position,
+                                canRename: !session.readOnly, bookmarkList: true) {
+                        openPage(page.id); panel = nil
+                    }
                 }
             }
         case .contents:
@@ -585,9 +580,9 @@ enum NotebookToolbarTool: Equatable {
         case .pages:
             List {
                 ForEach(Array((book?.pages ?? []).enumerated()), id: \.element.id) { position, p in
-                    HStack(spacing: 18) {
-                        LibraryPageThumbnail(bookID: bookID, page: p, assets: store.assets).frame(width: 54, height: 72).border(.gray.opacity(0.2))
-                        Button { index = position; panel = nil } label: { HStack { Text("Page \(position + 1)"); if p.bookmarked { Image(systemName: "bookmark.fill") }; Spacer(); if position == index { Image(systemName: "checkmark") } } }.buttonStyle(.plain)
+                    PageNameRow(store: store, bookID: bookID, page: p, index: position,
+                                canRename: !session.readOnly, current: position == index) {
+                        openPage(p.id); panel = nil
                     }
                     .contextMenu { ShredMarkButton(store: store, bookID: bookID, pageID: p.id) }
                     .swipeActions(edge: .leading) { Button("Duplicate") { duplicatePage(position) }.tint(Palette.accent) }

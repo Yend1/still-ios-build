@@ -29,7 +29,7 @@ struct QuickNoteDestinationView: View {
                         } label: {
                             HStack(spacing: 16) {
                                 LibraryPageThumbnail(bookID: book.id, page: page, assets: store.assets).frame(width: 42, height: 56)
-                                Text("Page \(index + 1)"); Spacer(); Image(systemName: "arrow.down.doc")
+                                Text(page.displayName(at: index)); Spacer(); Image(systemName: "arrow.down.doc")
                             }
                         }.accessibilityLabel("Place in \(book.title), page \(index + 1)")
                     }
