@@ -60,8 +60,14 @@ import XCTest
             let numbers = clock.split(separator: ":").compactMap { Int($0) }
             return try XCTUnwrap(numbers.first) * 60 + (try XCTUnwrap(numbers.last))
         }
-        let before = try seconds()
-        let start = Date()
+        // Bracket each counter read. UI automation may spend seconds waiting
+        // for controls after Stop, which is not part of the recorded take.
+        func sample() throws -> (seconds: Int, start: TimeInterval, end: TimeInterval) {
+            let start = ProcessInfo.processInfo.systemUptime
+            let value = try seconds()
+            return (value, start, ProcessInfo.processInfo.systemUptime)
+        }
+        let before = try sample()
         disc.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 4)
         XCTAssertEqual(disc.value as? String, "Recording")
         disc.coordinate(withNormalizedOffset: CGVector(dx: 0.81, dy: 0.53)).press(forDuration: 3)
@@ -71,11 +77,21 @@ import XCTest
             (try? seconds()).map { $0 > resumed } ?? false
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [running], timeout: 5), .completed)
-        tapButton("Stop", in: app)
+        let after = try sample()
+        let recorded = Double(after.seconds - before.seconds)
+        let omitted = 7.0
+        // The readout reports whole seconds and the synthesized touch events
+        // land between display refreshes.
+        XCTAssertGreaterThanOrEqual(recorded, after.start - before.end - omitted - 1.25)
+        XCTAssertLessThanOrEqual(recorded, after.end - before.start - omitted + 1.25)
+        let stop = app.buttons["Stop"]
+        stop.tap()
+        let stoppedBy = ProcessInfo.processInfo.systemUptime
         waitForHittable(app.buttons["Play"], in: app)
         let duration = try seconds()
-        XCTAssertGreaterThan(duration, before)
-        XCTAssertEqual(Double(duration - before), Date().timeIntervalSince(start) - 7, accuracy: 2.8)
+        XCTAssertGreaterThan(duration, before.seconds)
+        XCTAssertGreaterThanOrEqual(duration, after.seconds - 1)
+        XCTAssertLessThanOrEqual(Double(duration - after.seconds), stoppedBy - after.start + 1.25)
     }
 
     func testVoiceRecorderFromBothDesks() {
