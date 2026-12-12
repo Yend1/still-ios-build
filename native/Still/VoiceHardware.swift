@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import CoreHaptics
 
 @MainActor final class DeckFeedback: ObservableObject {
     var enabled = true
@@ -7,15 +8,79 @@ import UIKit
     private let spring = UIImpactFeedbackGenerator(style: .rigid)
     private var lastTick = -1.0
     func prime() { guard enabled else { return }; latch.prepare(); spring.prepare() }
-    func push() { guard enabled else { return }; latch.impactOccurred(intensity: 1); spring.prepare() }
-    func release() { guard enabled else { return }; spring.impactOccurred(intensity: 0.68); latch.prepare() }
+    private var engine: CHHapticEngine?
+    private var press: CHHapticPatternPlayer?
+
+    // Create the player before contact. Never wait for an engine on the touch path.
+    func preparePress() {
+        guard enabled else { return }
+        prime()
+        guard engine == nil, CHHapticEngine.capabilitiesForHardware().supportsHaptics,
+              let engine = try? CHHapticEngine() else { return }
+        engine.playsHapticsOnly = true
+        self.engine = engine
+        engine.stoppedHandler = { [weak self, weak engine] _ in
+            Task { @MainActor in
+                guard let self, let engine, self.engine === engine else { return }
+                self.press = nil
+                self.engine = nil
+            }
+        }
+        engine.resetHandler = { [weak self, weak engine] in
+            Task { @MainActor in
+                guard let self, let engine, self.engine === engine else { return }
+                self.suspend()
+                self.preparePress()
+            }
+        }
+        engine.start(completionHandler: { [weak self, weak engine] error in
+            Task { @MainActor in
+                guard let self, let engine, self.engine === engine else { return }
+                guard error == nil else { self.suspend(); return }
+                do {
+                    let contact = CHHapticEvent(eventType: .hapticTransient, parameters: [
+                        .init(parameterID: .hapticIntensity, value: 1),
+                        .init(parameterID: .hapticSharpness, value: 0.87)
+                    ], relativeTime: 0)
+                    let body = CHHapticEvent(eventType: .hapticContinuous, parameters: [
+                        .init(parameterID: .hapticIntensity, value: 0.94),
+                        .init(parameterID: .hapticSharpness, value: 0.16)
+                    ], relativeTime: 0.007, duration: 0.033)
+                    let pattern = try CHHapticPattern(events: [contact, body], parameters: [])
+                    self.press = try engine.makePlayer(with: pattern)
+                } catch { self.suspend() }
+            }
+        })
+    }
+
+    func suspend() {
+        try? press?.stop(atTime: CHHapticTimeImmediate)
+        press = nil
+        engine?.stop(completionHandler: nil)
+        engine = nil
+    }
+
+    func push() {
+        guard enabled else { return }
+        if let press {
+            do {
+                try press.start(atTime: CHHapticTimeImmediate)
+                spring.prepare()
+                return
+            } catch { suspend() }
+        }
+        latch.impactOccurred(intensity: 1)
+        spring.prepare()
+    }
+
+    func release() { guard enabled else { return }; spring.impactOccurred(intensity: 0.95); latch.prepare() }
     func tick(end: Bool = false, reel: Bool = false) {
         guard enabled else { return }
         let now = ProcessInfo.processInfo.systemUptime
         guard end || now - lastTick >= (reel ? 0.065 : 0.026) else { return }
         lastTick = now
-        if end { latch.impactOccurred(intensity: 1) }
-        else { spring.impactOccurred(intensity: reel ? 0.47 : 1) }
+        if end { push() }
+        else { spring.impactOccurred(intensity: reel ? 0.74 : 1) }
         prime()
     }
 }

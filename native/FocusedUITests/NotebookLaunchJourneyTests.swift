@@ -136,6 +136,13 @@ import XCTest
             let rewind = app.descendants(matching: .any)["Rewind"].firstMatch
             XCTAssertTrue(app.frame.contains(rewind.frame))
             XCTAssertLessThan(rocker.frame.midY, rewind.frame.midY)
+            if posture == "closed" && app.frame.height > app.frame.width {
+                XCTAssertGreaterThan(rocker.frame.minX, app.frame.midX)
+                XCTAssertGreaterThan(rewind.frame.minX, app.frame.midX)
+            } else {
+                XCTAssertLessThan(rocker.frame.maxX, app.frame.midX)
+                XCTAssertLessThan(rewind.frame.maxX, app.frame.midX)
+            }
             tapButton("Back and save", in: app)
             waitForHittable(app.buttons[entry], in: app)
             app.terminate()

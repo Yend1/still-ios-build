@@ -40,7 +40,7 @@ struct VoiceNotes: View {
                     logo.frame(width: w * 0.31, height: 44).position(x: w * 0.178, y: h * 0.083)
                     filesButton.position(x: w * 0.387, y: h * 0.083)
                     display.frame(width: w * 0.35, height: h * 0.103).position(x: w * 0.651, y: h * 0.083)
-                    transport(width: w * 0.98, height: h * 0.61).position(x: w * 0.5, y: h * 0.467)
+                    transport(width: w * 0.98, height: h * 0.61, rockerOnRight: true).position(x: w * 0.5, y: h * 0.467)
                     DeckGrille().frame(width: w * 0.14, height: h * 0.041).position(x: w * 0.127, y: h * 0.754)
                     keys.frame(width: w * 0.74, height: h * 0.2).position(x: w * 0.63, y: h * 0.9)
                     VStack(spacing: 3) { level; knob(min(w * 0.211, h * 0.147)) }
@@ -83,8 +83,6 @@ struct VoiceNotes: View {
         .task {
             guard !launched else { return }
             launched = true
-            feedback.enabled = haptics
-            feedback.prime()
             deck.prepareControls(level: effectsLevel)
             await deck.reload()
         }
@@ -92,6 +90,10 @@ struct VoiceNotes: View {
             Task { await deck.reload() }
         }
         .onChange(of: effectsLevel) { _, level in deck.setEffectsLevel(level) }
+        .onChange(of: phase == .active && !deck.waiting && !deck.recording && haptics, initial: true) { _, ready in
+            feedback.enabled = haptics
+            if ready { feedback.preparePress() } else { feedback.suspend() }
+        }
         .onChange(of: phase) { _, value in
             if value == .background || (value != .active && (deck.mode == .held || deck.scan != nil)) {
                 deck.closeControls()
@@ -108,7 +110,7 @@ struct VoiceNotes: View {
                 deck.prepareControls(level: effectsLevel)
             }
         }
-        .onDisappear { deck.closeControls() }
+        .onDisappear { feedback.suspend(); deck.closeControls() }
         .sheet(isPresented: $browsing) { DeckBrowser(deck: deck) }
         .alert("Voice notes", isPresented: alerting) { Button("OK") {} } message: { Text(deck.error ?? "") }
     }
@@ -165,13 +167,15 @@ struct VoiceNotes: View {
             .shadow(color: .black.opacity(0.7), radius: 1, y: -1).shadow(color: .white, radius: 1, y: 1)
     }
 
-    private func transport(width: CGFloat, height: CGFloat) -> some View {
+    private func transport(width: CGFloat, height: CGFloat, rockerOnRight: Bool = false) -> some View {
         let diameter = min(width - 46, height)
+        let rocker = DeckRocker(deck: deck, feedback: feedback)
+            .frame(width: 44, height: max(96, diameter * 0.52))
+            .allowsHitTesting(!dragging)
         return HStack(spacing: 2) {
-            DeckRocker(deck: deck, feedback: feedback)
-                .frame(width: 44, height: max(96, diameter * 0.52))
-                .allowsHitTesting(!dragging)
+            if !rockerOnRight { rocker }
             reel(diameter)
+            if rockerOnRight { rocker }
         }
         .frame(width: width, height: height)
     }
