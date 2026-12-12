@@ -112,6 +112,15 @@ import XCTest
             proof.name = "Voice \(posture) launch"
             proof.lifetime = .keepAlways
             add(proof)
+            XCUIDevice.shared.orientation = .landscapeLeft
+            waitForHittable(app.buttons["Record"], in: app)
+            XCTAssertGreaterThan(app.frame.width, app.frame.height)
+            XCTAssertFalse(knob.frame.intersects(app.buttons["Record"].frame))
+            let wide = XCTAttachment(screenshot: app.screenshot())
+            wide.name = "Voice \(posture) landscape"
+            wide.lifetime = .keepAlways
+            add(wide)
+            XCUIDevice.shared.orientation = .portrait
             tapButton("Back and save", in: app)
             waitForHittable(app.buttons[entry], in: app)
             app.terminate()

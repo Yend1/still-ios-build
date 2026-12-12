@@ -8,6 +8,7 @@ struct DeckBrowser: View {
     @State private var name = ""
     @State private var search = ""
     @AppStorage(VoiceNoteNaming.enabledKey) private var automaticTitles = true
+    @AppStorage(DeckSounds.levelKey) private var effectsLevel = DeckSounds.defaultLevel
     private var matches: [DeckFile] {
         deck.recordings.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
     }
@@ -20,6 +21,21 @@ struct DeckBrowser: View {
                         .onChange(of: automaticTitles) { _, enabled in
                             if !enabled { VoiceNoteNaming.shared.disable() }
                         }
+                }
+                Section {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Mechanical sounds")
+                            Spacer()
+                            Text(effectsLevel == 0 ? "Off" : effectsLevel.formatted(.percent))
+                                .monospacedDigit().foregroundStyle(.secondary)
+                        }
+                        Slider(value: $effectsLevel, in: 0...1, step: 0.05, onEditingChanged: { editing in
+                            if !editing { deck.sound(.play) }
+                        })
+                        .accessibilityLabel("Mechanical sounds")
+                        .onChange(of: effectsLevel) { _, level in deck.setEffectsLevel(level) }
+                    }
                 }
                 Section("Recordings") { rows(matches) }
             }

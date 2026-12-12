@@ -1,0 +1,90 @@
+import AVFAudio
+import XCTest
+@testable import Still
+
+final class DeckTransportTests: XCTestCase {
+    func testRockerAccelerationBoundsAndDirection() {
+        let forward = DeckScan(direction: .forward, origin: 50, started: 10, resume: false)
+        let reverse = DeckScan(direction: .rewind, origin: 50, started: 10, resume: true)
+        XCTAssertEqual(forward.position(at: 10, duration: 100).speed, 2)
+        XCTAssertEqual(forward.position(at: 11.8, duration: 100).time, 73.4, accuracy: 0.001)
+        XCTAssertEqual(reverse.position(at: 12.8, duration: 100).time, 2.6, accuracy: 0.001)
+        XCTAssertEqual(reverse.position(at: 13, duration: 100).speed, 24)
+        XCTAssertEqual(reverse.position(at: 13, duration: 100).time, 0)
+        XCTAssertEqual(forward.position(at: 13, duration: 100).time, 100)
+    }
+
+    @MainActor func testReleasePreservesPlaybackStateAndStopCancels() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8000))
+        buffer.frameLength = 8000
+        try XCTUnwrap(buffer.floatChannelData)[0].update(repeating: 0, count: 8000)
+        do {
+            let file = try AVAudioFile(forWriting: url, settings: format.settings)
+            for _ in 0..<60 { try file.write(from: buffer) }
+        }
+        let deck = VoiceDeck()
+        defer { deck.closeControls() }
+        deck.select(DeckFile(url: url, date: Date()))
+        deck.scrub(to: 30)
+        XCTAssertTrue(deck.beginScan(.forward))
+        XCTAssertFalse(deck.beginScan(.rewind))
+        try await Task.sleep(nanoseconds: 120_000_000)
+        deck.finishScan()
+        XCTAssertGreaterThan(deck.elapsed, 30)
+        XCTAssertEqual(deck.mode, .paused)
+        deck.play()
+        XCTAssertEqual(deck.mode, .playing)
+        XCTAssertTrue(deck.beginScan(.rewind))
+        let origin = try XCTUnwrap(deck.scan).origin
+        try await Task.sleep(nanoseconds: 120_000_000)
+        deck.finishScan()
+        XCTAssertLessThan(deck.elapsed, origin)
+        XCTAssertEqual(deck.mode, .playing)
+        XCTAssertTrue(deck.beginScan(.forward))
+        deck.pressStop()
+        deck.finishScan()
+        XCTAssertEqual(deck.mode, .ready)
+        XCTAssertNil(deck.scan)
+        XCTAssertEqual(deck.elapsed, 0)
+    }
+
+    func testMechanicalSamplesAndMotor() throws {
+        let source = StillDeckSource()
+        let render = source.renderBlock
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8192))
+        buffer.frameLength = 8192
+        let data = UnsafeBufferPointer(start: try XCTUnwrap(buffer.floatChannelData)[0], count: 8192)
+        func samples() -> [Float] {
+            var quiet = ObjCBool(false), timestamp = AudioTimeStamp()
+            XCTAssertEqual(render(&quiet, &timestamp, buffer.frameLength, buffer.mutableAudioBufferList), noErr)
+            XCTAssertTrue(data.allSatisfy { $0.isFinite && abs($0) < 1 })
+            return Array(data)
+        }
+        source.gain = 1
+        for effect: StillDeckSound in [.record, .play, .pause, .stop, .detent, .rocker, .release, .brake, .restart] {
+            source.strike(effect)
+            let clip = samples()
+            XCTAssertTrue(clip.prefix(1000).contains { abs($0) > 0.001 })
+            XCTAssertTrue(clip.suffix(128).allSatisfy { $0 == 0 })
+            if effect == .stop { XCTAssertTrue(clip[1410..<1550].contains { abs($0) > 0.1 }) }
+        }
+        func crossings() -> Int {
+            let s = samples()
+            return (4096..<s.count).filter { s[$0 - 1] < 0 && s[$0] >= 0 }.count
+        }
+        source.speed = 0.15
+        let slow = crossings()
+        source.speed = 1
+        XCTAssertGreaterThan(crossings(), slow)
+        source.gain = 0
+        source.strike(.record)
+        XCTAssertTrue(samples().allSatisfy { $0 == 0 })
+        source.reset()
+        source.gain = 1
+        XCTAssertTrue(samples().allSatisfy { $0 == 0 })
+    }
+}

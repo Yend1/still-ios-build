@@ -13,7 +13,10 @@ struct VoiceNotes: View {
     @State private var posture: NotebookFoldIntent.Status?
     @State private var browsing = false
     @State private var launched = false
+    @AppStorage(DeckSounds.levelKey) private var effectsLevel = DeckSounds.defaultLevel
     @State private var reelAngle: Double?
+    @GestureState private var handlingReel = false
+    @State private var dragging = false
     @State private var position = 0.0
     @State private var resumeAfterDrag = false
     private var closed: Bool { posture.map { $0 == .closed } ?? initiallyClosed }
@@ -37,13 +40,13 @@ struct VoiceNotes: View {
                     logo.frame(width: w * 0.31, height: 44).position(x: w * 0.178, y: h * 0.083)
                     filesButton.position(x: w * 0.387, y: h * 0.083)
                     display.frame(width: w * 0.35, height: h * 0.103).position(x: w * 0.651, y: h * 0.083)
-                    reel(min(w * 0.89, h * 0.61)).position(x: w * 0.5, y: h * 0.467)
+                    transport(width: w * 0.98, height: h * 0.61).position(x: w * 0.5, y: h * 0.467)
                     DeckGrille().frame(width: w * 0.14, height: h * 0.041).position(x: w * 0.127, y: h * 0.754)
                     keys.frame(width: w * 0.74, height: h * 0.2).position(x: w * 0.63, y: h * 0.9)
                     VStack(spacing: 3) { level; knob(min(w * 0.211, h * 0.147)) }
                         .position(x: w * 0.129, y: h * 0.891)
                 } else if closed {
-                    reel(min(w * 0.56, h * 0.87)).position(x: w * 0.313, y: h * 0.5)
+                    transport(width: w * 0.58, height: h * 0.87).position(x: w * 0.30, y: h * 0.5)
                     logo.frame(width: w * 0.24, height: 44).position(x: w * 0.72, y: h * 0.107)
                     filesButton.position(x: w * 0.924, y: h * 0.107)
                     display.frame(width: w * 0.35, height: h * 0.218).position(x: w * 0.793, y: h * 0.325)
@@ -54,7 +57,7 @@ struct VoiceNotes: View {
                 } else if w <= h {
                     logo.frame(width: w * 0.31, height: 44).position(x: w * 0.19, y: h * 0.066)
                     DeckGrille().frame(width: w * 0.31, height: h * 0.04).position(x: w * 0.794, y: h * 0.065)
-                    reel(min(w * 0.558, h * 0.435)).position(x: w * 0.316, y: h * 0.357)
+                    transport(width: w * 0.59, height: h * 0.435).position(x: w * 0.31, y: h * 0.357)
                     display.frame(width: w * 0.33, height: h * 0.106).position(x: w * 0.79, y: h * 0.176)
                     wave.frame(width: w * 0.33, height: h * 0.121).position(x: w * 0.79, y: h * 0.313)
                     level.position(x: w * 0.697, y: h * 0.505)
@@ -64,7 +67,7 @@ struct VoiceNotes: View {
                 } else {
                     logo.frame(width: w * 0.23, height: 44).position(x: w * 0.147, y: h * 0.075)
                     DeckGrille().frame(width: w * 0.21, height: h * 0.042).position(x: w * 0.406, y: h * 0.077)
-                    reel(min(w * 0.52, h * 0.66)).position(x: w * 0.292, y: h * 0.486)
+                    transport(width: w * 0.542, height: h * 0.66).position(x: w * 0.286, y: h * 0.486)
                     display.frame(width: w * 0.371, height: h * 0.15).position(x: w * 0.769, y: h * 0.132)
                     wave.frame(width: w * 0.371, height: h * 0.136).position(x: w * 0.769, y: h * 0.303)
                     recent.frame(width: w * 0.371, height: h * 0.331).position(x: w * 0.769, y: h * 0.573)
@@ -82,27 +85,36 @@ struct VoiceNotes: View {
             launched = true
             feedback.enabled = haptics
             feedback.prime()
+            deck.prepareControls(level: effectsLevel)
             await deck.reload()
         }
         .onReceive(NotificationCenter.default.publisher(for: VoiceNoteNaming.changed)) { _ in
             Task { await deck.reload() }
         }
+        .onChange(of: effectsLevel) { _, level in deck.setEffectsLevel(level) }
         .onChange(of: phase) { _, value in
-            if value == .background || (value != .active && deck.mode == .held) { deck.stop() }
-            if value == .active && !deck.recording && !deck.waiting { Task { await deck.reload() } }
+            if value == .background || (value != .active && (deck.mode == .held || deck.scan != nil)) {
+                deck.closeControls()
+            }
+            if value == .active && !deck.recording && !deck.waiting {
+                deck.prepareControls(level: effectsLevel)
+                Task { await deck.reload() }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { note in
             if (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue {
-                deck.stop()
+                deck.closeControls()
+            } else if phase == .active {
+                deck.prepareControls(level: effectsLevel)
             }
         }
-        .onDisappear { deck.stop() }
+        .onDisappear { deck.closeControls() }
         .sheet(isPresented: $browsing) { DeckBrowser(deck: deck) }
         .alert("Voice notes", isPresented: alerting) { Button("OK") {} } message: { Text(deck.error ?? "") }
     }
 
     private var logo: some View {
-        Button { deck.stop(); dismiss() } label: {
+        Button { deck.closeControls(); dismiss() } label: {
             HStack(spacing: 5) {
                 Image(systemName: "chevron.left").font(.system(size: 14, weight: .medium))
                 Text("Still").font(.system(size: 36, weight: .bold, design: .serif)).italic()
@@ -113,7 +125,7 @@ struct VoiceNotes: View {
     private var filesButton: some View {
         Button { browsing = true } label: { Image(systemName: "list.bullet").font(.system(size: 16, weight: .medium)) }
             .buttonStyle(DeckButtonStyle(feedback: feedback, round: true)).frame(width: 44, height: 44)
-            .disabled(deck.recording || deck.waiting).accessibilityLabel("Recordings")
+            .disabled(deck.recording || deck.waiting || deck.scan != nil || dragging).accessibilityLabel("Recordings")
     }
 
     private var level: some View {
@@ -122,12 +134,17 @@ struct VoiceNotes: View {
     }
 
     private func knob(_ diameter: CGFloat) -> some View {
-        DeckKnob(level: deck.volume, feedback: feedback, set: deck.setLevel)
+        DeckKnob(level: deck.volume, feedback: feedback) { value in
+            guard deck.volume != value else { return }
+            deck.setLevel(value)
+            deck.sound(.detent)
+        }
             .frame(width: diameter, height: diameter).disabled(deck.recording)
     }
 
     private var display: some View {
-        RecorderReadout(status: deck.waiting ? "MIC" : (deck.mode == .held ? "PAUSED" : deck.recording ? "REC" : deck.mode.rawValue.uppercased()),
+        let label = deck.waiting ? "MIC" : (deck.mode == .held ? "PAUSED" : deck.recording ? "REC" : deck.mode.rawValue.uppercased())
+        return RecorderReadout(status: deck.scan?.direction.rawValue ?? label,
                        seconds: deck.mode == .ready ? deck.duration : deck.elapsed, number: number)
     }
 
@@ -148,6 +165,17 @@ struct VoiceNotes: View {
             .shadow(color: .black.opacity(0.7), radius: 1, y: -1).shadow(color: .white, radius: 1, y: 1)
     }
 
+    private func transport(width: CGFloat, height: CGFloat) -> some View {
+        let diameter = min(width - 46, height)
+        return HStack(spacing: 2) {
+            DeckRocker(deck: deck, feedback: feedback)
+                .frame(width: 44, height: max(96, diameter * 0.52))
+                .allowsHitTesting(!dragging)
+            reel(diameter)
+        }
+        .frame(width: width, height: height)
+    }
+
     @ViewBuilder private func reel(_ d: CGFloat) -> some View {
         if deck.recording {
             DeckReel(angle: reduced ? 0 : deck.elapsed * 60, number: number)
@@ -165,8 +193,19 @@ struct VoiceNotes: View {
     private func playbackReel(_ d: CGFloat) -> some View {
         DeckReel(angle: reduced ? 0 : deck.elapsed * 60, number: number)
             .frame(width: d, height: d).contentShape(Circle())
-            .gesture(DragGesture(minimumDistance: 3).onChanged { v in
+            .gesture(DragGesture(minimumDistance: 0).updating($handlingReel) { _, held, _ in
+                held = true
+            }.onChanged { v in
                 guard deck.canPlay, deck.duration > 0 else { return }
+                if !dragging {
+                    dragging = true
+                    resumeAfterDrag = deck.mode == .playing
+                    if resumeAfterDrag {
+                        deck.play()
+                        deck.sound(.brake)
+                    }
+                    position = deck.elapsed
+                }
                 let x = v.location.x - d/2, y = v.location.y - d/2
                 guard hypot(x, y) > d * 0.08 else { reelAngle = nil; return }
                 let angle = atan2(Double(y), Double(x))
@@ -175,41 +214,50 @@ struct VoiceNotes: View {
                     if Int(next * 2) != Int(position * 2) { feedback.tick(reel: true) }
                     position = next
                     deck.scrub(to: next)
-                } else {
-                    if deck.mode == .playing { resumeAfterDrag = true; deck.play() }
-                    position = deck.elapsed
                 }
                 reelAngle = angle
-            }.onEnded { _ in
-                reelAngle = nil
-                if resumeAfterDrag && deck.mode == .paused { deck.play() }
-                resumeAfterDrag = false
-            })
+            }.onEnded { _ in releasePlaybackReel() })
+            .onChange(of: handlingReel) { _, held in if !held { releasePlaybackReel() } }
+            .onDisappear { releasePlaybackReel() }
             .accessibilityElement(children: .ignore).accessibilityLabel("Seek recording")
             .accessibilityValue(DeckMotion.time(deck.elapsed))
             .accessibilityAdjustableAction { deck.scrub(to: deck.elapsed + ($0 == .increment ? 5 : -5)) }
     }
 
+    private func releasePlaybackReel() {
+        guard dragging else { return }
+        dragging = false
+        reelAngle = nil
+        if resumeAfterDrag && deck.mode == .paused && deck.elapsed < deck.duration {
+            deck.play()
+            deck.sound(.restart)
+        }
+        resumeAfterDrag = false
+    }
+
     private var keys: some View {
         HStack(spacing: 3) {
-            key("Record", "circle.fill", deck.recording, !deck.recording && !deck.waiting, deck.record)
-            key(deck.mode == .playing ? "Pause" : "Play", deck.mode == .playing ? "pause.fill" : "play.fill", deck.mode == .playing, deck.canPlay, deck.play)
-            key("Stop", "square.fill", false, deck.mode != .ready || deck.waiting) {
+            key("Record", "circle.fill", deck.recording, !deck.recording && !deck.waiting && deck.scan == nil && !dragging, .record, deck.record)
+            key(deck.mode == .playing ? "Pause" : "Play", deck.mode == .playing ? "pause.fill" : "play.fill", deck.mode == .playing || deck.scan?.resume == true || resumeAfterDrag, deck.canPlay && !dragging, deck.mode == .playing ? .pause : .play, deck.play)
+            key("Stop", "square.fill", false, deck.mode != .ready || deck.waiting, nil) {
                 let saving = deck.recording
-                deck.stop()
+                resumeAfterDrag = false
+                deck.pressStop()
                 if saving { feedback.push() }
             }
         }.padding(.top, 4).padding(.horizontal, 1).background { Rectangle().fill(Color(white: 0.1)) }.clipped()
     }
 
-    private func key(_ title: String, _ symbol: String, _ active: Bool, _ enabled: Bool, _ action: @escaping () -> Void) -> some View {
+    private func key(_ title: String, _ symbol: String, _ active: Bool, _ enabled: Bool, _ click: StillDeckSound?, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 7) {
                 Image(systemName: symbol).font(.system(size: 20, weight: .medium))
                     .foregroundStyle(symbol == "circle.fill" ? Color(red: 1, green: 0.32, blue: 0) : Color(white: 0.11))
                 Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7)
             }
-        }.buttonStyle(DeckButtonStyle(feedback: feedback, engaged: active)).disabled(!enabled)
+        }.buttonStyle(DeckButtonStyle(feedback: feedback, engaged: active, onPress: {
+            if let click { deck.sound(click) }
+        })).disabled(!enabled)
     }
 
     private var recent: some View {
@@ -234,7 +282,7 @@ struct VoiceNotes: View {
                     Divider()
                 }
             }
-        }.buttonStyle(.plain).font(.subheadline).disabled(deck.recording || deck.waiting)
+        }.buttonStyle(.plain).font(.subheadline).disabled(deck.recording || deck.waiting || deck.scan != nil || dragging)
     }
 }
 

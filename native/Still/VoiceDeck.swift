@@ -87,24 +87,87 @@ enum DeckMotion {
     @Published private(set) var volume = min(10, max(0, UserDefaults.standard.object(forKey: "voice.playbackLevel") as? Int ?? 7))
     @Published var error: String?
     @Published var waiting = false
+    @Published private(set) var scan: DeckScan?
+    private var effects: DeckSounds?
     private var recorder: AVAudioRecorder?
     private var player: AVAudioPlayer?
     private var timer: Timer?
     private var ownsSession = false
     private var request = UUID()
-    private var scan = UUID()
+    private var reloadID = UUID()
     private var waveform: Task<Void, Never>?
     var recordings: [DeckFile] { files.filter(\.audio) }
     private var reelContact: UUID?
     var recording: Bool { mode == .recording || mode == .held }
-    var canPlay: Bool { selected != nil && !waiting && !recording }
+    var canPlay: Bool { player != nil && !waiting && !recording && scan == nil }
+
+    func prepareControls(level: Double) {
+        guard !recording, !waiting else { return }
+        let sounds = effects ?? DeckSounds()
+        effects = sounds
+        sounds.setLevel(level)
+        sounds.prepare()
+    }
+
+    func closeControls() {
+        effects?.close()
+        effects = nil
+        stop()
+    }
+
+    func sound(_ effect: StillDeckSound) {
+        guard !recording, !waiting else { return }
+        effects?.strike(effect)
+    }
+
+    func setEffectsLevel(_ level: Double) {
+        effects?.setLevel(level)
+    }
+
+    @discardableResult func beginScan(_ direction: DeckScan.Direction) -> Bool {
+        guard canPlay, let player, duration > 0 else { return false }
+        let playing = mode == .playing
+        if playing {
+            player.pause()
+            elapsed = player.currentTime
+        }
+        let start = ProcessInfo.processInfo.systemUptime
+        scan = DeckScan(direction: direction, origin: elapsed, started: start, resume: playing)
+        mode = .paused
+        sound(.rocker)
+        startClock()
+        return true
+    }
+
+    func finishScan() {
+        guard let scan, let player else { return }
+        updateScan(scan)
+        endScan()
+        player.currentTime = elapsed
+        sound(.release)
+        if scan.resume && elapsed < duration { play() }
+    }
+
+    private func updateScan(_ movement: DeckScan) {
+        let point = movement.position(at: ProcessInfo.processInfo.systemUptime, duration: duration)
+        elapsed = point.time
+        let moving = elapsed > 0 && elapsed < duration
+        effects?.wind(moving ? point.speed / DeckScan.maximum : 0)
+    }
+
+    private func endScan() {
+        scan = nil
+        effects?.wind(0)
+        timer?.invalidate()
+        timer = nil
+    }
 
     func reload(prefer: URL? = nil) async {
         let token = UUID()
-        scan = token
+        reloadID = token
         do {
             let found = try await Task.detached(priority: .userInitiated) { try DeckFiles.list() }.value
-            guard scan == token else { return }
+            guard reloadID == token else { return }
             files = found
             guard !recording, !waiting else { return }
             let choice = recordings.first(where: { $0.url == prefer }) ?? recordings.first(where: { $0.url == selected }) ?? recordings.first
@@ -167,7 +230,7 @@ enum DeckMotion {
 
     private func startClock() {
         timer?.invalidate()
-        let ticker = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+        let ticker = Timer(timeInterval: 1.0 / (scan == nil ? 30 : 60), repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
         RunLoop.main.add(ticker, forMode: .common)
@@ -175,7 +238,9 @@ enum DeckMotion {
     }
 
     private func tick() {
-        if let recorder {
+        if let scan {
+            updateScan(scan)
+        } else if let recorder {
             guard mode == .recording else { return }
             elapsed = recorder.currentTime
             recorder.updateMeters()
@@ -189,6 +254,9 @@ enum DeckMotion {
         if input {
             try session.setCategory(.record, mode: .default)
             try session.setAllowHapticsAndSystemSoundsDuringRecording(false)
+        } else if effects != nil && session.category == .playback {
+            // The recorder's output engine owns the session during playback.
+            return
         } else { try session.setCategory(.playback, mode: .default) }
         try session.setActive(true)
         ownsSession = true
@@ -203,7 +271,7 @@ enum DeckMotion {
     }
 
     func record() {
-        guard !waiting, !recording else { return }
+        guard !waiting, !recording, scan == nil else { return }
         stop()
         waiting = true
         let token = UUID()
@@ -211,8 +279,14 @@ enum DeckMotion {
         Task {
             let allowed = await AVAudioApplication.requestRecordPermission()
             guard token == request else { return }
+            guard allowed else {
+                waiting = false
+                error = "Allow microphone access for Still in Settings to record a voice note."
+                return
+            }
+            await effects?.silenceForCapture()
+            guard token == request else { return }
             waiting = false
-            guard allowed else { error = "Allow microphone access for Still in Settings to record a voice note."; return }
             do {
                 let format = DateFormatter()
                 format.dateFormat = "yyyy-MM-dd HH.mm.ss"
@@ -228,7 +302,11 @@ enum DeckMotion {
                     AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 96000
                 ])
                 try startCapture(mic)
-            } catch { deactivate(); self.error = "Recording couldn’t start. " + error.localizedDescription }
+            } catch {
+                deactivate()
+                effects?.prepare()
+                self.error = "Recording couldn’t start. " + error.localizedDescription
+            }
         }
     }
 
@@ -294,7 +372,15 @@ enum DeckMotion {
         } catch { deactivate(); self.error = error.localizedDescription }
     }
 
+    func pressStop() {
+        let wasRecording = recording
+        stop()
+        if !wasRecording { sound(.stop) }
+    }
+
     func stop() {
+        if scan != nil { endScan() }
+        let wasWaiting = waiting
         reelContact = nil
         request = UUID()
         waiting = false
@@ -306,6 +392,7 @@ enum DeckMotion {
         mode = .ready
         elapsed = 0
         deactivate()
+        if clip != nil || wasWaiting { effects?.prepare(afterStop: clip != nil) }
         if let url = clip?.url {
             VoiceNoteNaming.shared.enqueue(url)
             Task { await reload(prefer: url) }
@@ -314,8 +401,9 @@ enum DeckMotion {
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor in
-            guard self.player === player, !player.isPlaying else { return }
+            guard self.player === player, self.mode == .playing, !player.isPlaying else { return }
             self.stop()
+            self.sound(.release)
             if !flag { self.error = "Playback stopped unexpectedly." }
         }
     }

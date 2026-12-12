@@ -125,6 +125,7 @@ struct DeckButtonStyle: ButtonStyle {
     let feedback: DeckFeedback
     var engaged = false
     var round = false
+    var onPress: (() -> Void)?
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         let down = configuration.isPressed || engaged
@@ -144,7 +145,12 @@ struct DeckButtonStyle: ButtonStyle {
             .animation(.easeOut(duration: configuration.isPressed ? 0.045 : 0.095), value: configuration.isPressed)
             .contentShape(shape)
             .onChange(of: configuration.isPressed) { _, pressed in
-                if pressed { feedback.push() } else { feedback.release() }
+                if pressed {
+                    onPress?()
+                    feedback.push()
+                } else if !engaged {
+                    feedback.release()
+                }
             }
     }
 }
