@@ -42,6 +42,55 @@ import XCTest
         XCTAssertGreaterThan(clip.frame.midY, y + 30)
     }
 
+    func testGuitarCountInAndArrange() throws {
+        let app = launch(posture: "closed")
+        tapButton("sticky-voice-note", in: app)
+        tapButton("Practice", in: app)
+        func toggle(_ title: String) {
+            let item = app.switches[title].firstMatch
+            waitForHittable(item, in: app)
+            item.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.50)).tap()
+        }
+        toggle("Count in four beats")
+        toggle("Metronome")
+        tapButton("Done", in: app)
+        tapButton("Record", in: app)
+        let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        if prompt.waitForExistence(timeout: 2) {
+            let allow = prompt.buttons.matching(NSPredicate(format: "label IN %@", ["Allow", "OK"])).firstMatch
+            if allow.exists { allow.tap() }
+        }
+        let disc = app.buttons["Recording disc"].firstMatch
+        waitForHittable(disc, in: app)
+        Thread.sleep(forTimeInterval: 4)
+        tapButton("Stop", in: app)
+        waitForHittable(app.buttons["Play"], in: app)
+        let lcd = app.descendants(matching: .any)["Recorder display"].firstMatch
+        lcd.tap()
+        tapButton("Arrange", in: app)
+        toggle("16-step beat")
+        tapButton("Step 2", in: app)
+        XCTAssertEqual(app.buttons["Step 2"].value as? String, "On")
+        tapButton("Preview mix", in: app)
+        let proof = XCTAttachment(screenshot: app.screenshot())
+        proof.name = "16-step preview"
+        proof.lifetime = .keepAlways
+        add(proof)
+        tapButton("Save", in: app)
+        waitForHittable(app.buttons["mix-track-1"].firstMatch, in: app)
+        tapButton("Record", in: app)
+        waitForHittable(disc, in: app)
+        Thread.sleep(forTimeInterval: 4)
+        tapButton("Stop", in: app)
+        waitForHittable(app.buttons["Play"], in: app)
+        XCTAssertTrue((lcd.value as? String)?.contains("MIX 2 TRK") == true)
+        tapButton("Recordings", in: app)
+        waitForHittable(app.buttons["Import audio"], in: app)
+        tapButton("New recording", in: app)
+        waitForHittable(app.buttons["Record"], in: app)
+        XCTAssertFalse(app.buttons["Play"].isEnabled)
+    }
+
     func testOverdubWithThreeHoldsAndMixFromBothDesks() throws {
         defer { XCUIDevice.shared.orientation = .portrait }
         for posture in ["closed", "flat"] {

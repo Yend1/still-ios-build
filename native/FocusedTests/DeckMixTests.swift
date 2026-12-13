@@ -70,6 +70,40 @@ final class DeckMixTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: root), original)
     }
 
+    @MainActor func testGuitarPracticeAndImportOnLoadedSong() async throws {
+        let pulse = try XCTUnwrap(Bundle(for: DeckMixTests.self).url(forResource: "Pulse", withExtension: "mp3"))
+        let song = try DeckMusic.create([pulse], in: dir)
+        let deck = VoiceDeck()
+        defer { deck.closeControls() }
+        deck.select(DeckFile(url: song, date: Date()))
+        await deck.importParts([pulse], at: 0)
+        XCTAssertEqual(deck.mix.tracks.count, 2)
+        guard deck.mix.tracks.count == 2 else { return }
+        var edit = deck.mix
+        edit.bpm = 80
+        edit.tracks[0].steps = 0x0101
+        edit.tracks[0].plays = 32
+        edit.tracks[1].steps = 0x1010
+        edit.tracks[1].plays = 32
+        try deck.applyArrangement(edit)
+        XCTAssertEqual(deck.duration, 96, accuracy: 0.02)
+        deck.practiceRate = 0.75
+        deck.loopA = 6
+        deck.loopB = 12
+        deck.loopOn = true
+        deck.metronome = true
+        deck.play()
+        XCTAssertEqual(deck.mode, .playing)
+        XCTAssertEqual(deck.elapsed, 6, accuracy: 0.1)
+        deck.pressStop()
+        XCTAssertEqual(deck.elapsed, 0)
+        XCTAssertEqual(deck.selected, song)
+        XCTAssertEqual(try DeckMix.read(song), edit)
+        deck.select(nil)
+        XCTAssertNil(deck.selected)
+        XCTAssertEqual(try DeckMix.read(song), edit)
+    }
+
     func testInvalidBatchDoesNotChangeSong() throws {
         let root = try tone("Original", 220)
         let mix = DeckMix()

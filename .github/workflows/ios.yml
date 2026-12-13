@@ -6,7 +6,7 @@ on:
       task:
         description: Build the installer, run the simulator checks, or do both
         type: choice
-        options: [desk-voice-update, desk-voice-tests, desk-import-update, desk-text-update, desk-text-tests, both, library-update, library-tests, desk-tests, installer, launch-update, tests, reader-tests, ink-update, ink-tests, shred-update, shred-tests, cover-update, cover-tests, cover-pen-update, desk-tools-update, desk-tools-tests, navigation-tests, performance-update, performance-tests, cover-ink-update, cover-ink-tests]
+        options: [desk-music-tests, desk-voice-update, desk-voice-tests, desk-import-update, desk-text-update, desk-text-tests, both, library-update, library-tests, desk-tests, installer, launch-update, tests, reader-tests, ink-update, ink-tests, shred-update, shred-tests, cover-update, cover-tests, cover-pen-update, desk-tools-update, desk-tools-tests, navigation-tests, performance-update, performance-tests, cover-ink-update, cover-ink-tests]
         default: both
 permissions:
   contents: read
@@ -82,6 +82,9 @@ jobs:
             test_args+=(-only-testing:StillFocusedTests/NotebookPageLinkTests/testExportedNotebookBackupIsSelectableAndRestores
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testTapBackupInFilesRestoresToLibrary
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testBookAndBackupCopiedFromFilesImportWithOneTap)
+          elif [[ "${{ inputs.task }}" == desk-music-tests ]]; then
+            test_args+=(-only-testing:StillFocusedTests/DeckMixTests
+                       -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testGuitarCountInAndArrange)
           elif [[ "${{ inputs.task }}" == desk-voice-* ]]; then
           test_args+=(-only-testing:StillFocusedTests/DeckMixTests -only-testing:StillFocusedTests/DeckTransportTests -only-testing:StillFocusedTests/VoiceTitleTests -only-testing:StillFocusedTests/LibraryCoverThumbnailTests -only-testing:StillFocusedTests/PositionedTextTests
                      -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testDoubleTapPageNameAndNotebookName
