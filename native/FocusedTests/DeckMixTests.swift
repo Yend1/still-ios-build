@@ -147,6 +147,39 @@ final class DeckMixTests: XCTestCase {
         XCTAssertEqual(try DeckMix.read(restored), mix)
     }
 
+    func testScriptedPerformanceAndHoldUseSameTimeline() {
+        XCTAssertEqual(MixCue(t: 4).segment, 0)
+        XCTAssertTrue(MixCue(t: 4).mix)
+        XCTAssertEqual(MixCue(t: 5).status, "ARMED 3")
+        XCTAssertEqual(MixCue(t: 6.5).position, 18)
+        XCTAssertTrue(MixCue(t: 7).recording)
+        XCTAssertEqual(MixCue(t: 9).position, MixCue(t: 10.5).position)
+        XCTAssertEqual(MixCue(t: 9.5).segment, 0)
+        XCTAssertEqual(MixCue(t: 10.6).position, 20.6, accuracy: 0.001)
+        XCTAssertEqual(MixCue(t: 17).level, 100)
+        XCTAssertEqual(MixCue(t: 19.5).level, 35)
+        XCTAssertEqual(MixCue(t: 21).part, .solo)
+        XCTAssertEqual(MixCue(t: 22.1).part, .finish)
+    }
+
+    @MainActor func testDemoPauseReplayAndTakeover() async throws {
+        let lesson = MixLesson()
+        defer { lesson.finish() }
+        lesson.demonstrate(volume: 1)
+        try await Task.sleep(nanoseconds: 350_000_000)
+        lesson.pause()
+        let paused = lesson.time
+        XCTAssertGreaterThan(paused, 0, lesson.problem ?? "")
+        try await Task.sleep(nanoseconds: 110_000_000)
+        XCTAssertEqual(lesson.time, paused)
+        lesson.demonstrate(volume: 1, replay: true)
+        XCTAssertEqual(lesson.time, 0)
+        lesson.tryIt(volume: 1)
+        XCTAssertTrue(lesson.manual)
+        XCTAssertFalse(lesson.playing)
+        XCTAssertEqual(lesson.practice.gain(2), 0.35, accuracy: 0.001)
+    }
+
     func testFailedCommitPreservesTakeAndOriginal() throws {
         let root = try tone("Demo", 400)
         let take = try tone("Recovery", 600)

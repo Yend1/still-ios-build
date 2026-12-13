@@ -64,11 +64,20 @@ import XCTest
             lcd.tap()
             let finish = app.buttons["mix-guide-finish"].firstMatch
             let demo = app.buttons["mix-guide-play"].firstMatch
-            if demo.waitForExistence(timeout: 3) {
+            let movie = app.buttons["mix-demo-play"].firstMatch
+            if movie.waitForExistence(timeout: 3) {
                 if posture == "closed" {
                     tapButton("mix-guide-back", in: app)
                     lcd.tap()
                 }
+                waitForHittable(movie, in: app)
+                movie.tap()
+                Thread.sleep(forTimeInterval: 3.4)
+                let screen = XCTAttachment(screenshot: app.screenshot())
+                screen.name = "Mix guided performance"
+                screen.lifetime = .keepAlways
+                add(screen)
+                tapButton("mix-demo-try", in: app)
                 waitForHittable(demo, in: app)
                 demo.tap()
                 XCTAssertEqual(demo.label, "Stop example")
