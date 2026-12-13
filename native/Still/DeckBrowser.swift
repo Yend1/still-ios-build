@@ -173,36 +173,3 @@ struct DeckBrowser: View {
         } catch { deck.error = error.localizedDescription }
     }
 }
-
-private struct DeckGuide: View {
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                HStack(spacing: 20) {
-                    DeckReel(angle: 12, number: 1).frame(width: 116, height: 116)
-                    RecorderReadout(status: "PAUSED", seconds: 18, number: 1, mixLabel: "MIX 2 TRK")
-                        .frame(maxWidth: 180).frame(height: 82)
-                }.frame(maxWidth: .infinity).accessibilityHidden(true)
-                Text("Sing with yourself.").font(.largeTitle.bold())
-                Text("Try a harmony over a melody you’ve already recorded. Even an old voice note can be track one.")
-                    .font(.title3).foregroundStyle(.secondary)
-                step("headphones", "Find your entrance", "Put on wired headphones. Pick a recording or press Record, sing a line and press Stop. Turn the reel to the moment your harmony should begin.")
-                step("plus.circle", "Add your voice", "Tap the black display, then + Track. When ARMED appears, press Record and sing along. Hold the reel to pause both parts. Lift to continue. Stop saves the take. Tap the display while armed to cancel before recording.")
-                step("dial.medium", "Find the balance", "Tap the display again and press Play. Select a row and turn the big reel left to soften it or right to bring it forward. The little knob changes only what you hear. Tap Done to scrub again.")
-                step("slider.horizontal.3", "Listen closely", "Mute keeps a track’s level. Solo lets just the soloed tracks through. Tap … in Mix to name a part or delete an added take. A recording holds up to 12 tracks.")
-                step("book", "Keep a moment", "Voice note on a notebook page captures the current mix. To transcribe just your words, solo the spoken track before choosing Insert voice note as text on a supported device.")
-                step("square.and.arrow.up", "Take it with you", "In Recordings, tap … beside a title. Share audio sends the current sound. Back up tracks saves every part, even muted ones. Choose Restore a mix to open a .stillmix backup as a new recording.")
-            }.padding(24).frame(maxWidth: 540)
-        }.navigationTitle("Mix").navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func step(_ symbol: String, _ title: String, _ body: String) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: symbol).font(.title2).foregroundStyle(.orange).frame(width: 32).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(title).font(.headline)
-                Text(body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-}

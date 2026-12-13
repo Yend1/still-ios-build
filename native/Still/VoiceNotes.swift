@@ -13,6 +13,8 @@ struct VoiceNotes: View {
     @State private var posture: NotebookFoldIntent.Status?
     @State private var browsing = false
     @State private var launched = false
+    @State private var showingLesson = false
+    @AppStorage("voice.mixGuideCompleted.v1") private var learnedMix = false
     @AppStorage(DeckSounds.levelKey) private var effectsLevel = DeckSounds.defaultLevel
     @AppStorage(ReelFeel.enabledKey) private var reelHaptics = true
     @AppStorage(ReelFeel.captureKey) private var recordingHaptics = true
@@ -139,6 +141,20 @@ struct VoiceNotes: View {
         }
         .onDisappear { feedback.spin(.still); feedback.suspend(); deck.closeControls() }
         .sheet(isPresented: $browsing) { DeckBrowser(deck: deck) }
+        .sheet(isPresented: $showingLesson) {
+            NavigationStack {
+                DeckGuide {
+                    learnedMix = true
+                    showingLesson = false
+                    if deck.canPlay { deck.mixing = true }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Back") { showingLesson = false }.accessibilityIdentifier("mix-guide-back")
+                    }
+                }
+            }.interactiveDismissDisabled()
+        }
         .alert("Voice notes", isPresented: alerting) { Button("OK") {} } message: { Text(deck.error ?? "") }
     }
 
@@ -151,8 +167,13 @@ struct VoiceNotes: View {
         }.buttonStyle(.plain).accessibilityLabel("Back and save")
     }
 
+    private func openRecordings() {
+        if deck.mode == .playing { deck.play() }
+        browsing = true
+    }
+
     private var filesButton: some View {
-        Button { browsing = true } label: { Image(systemName: "list.bullet").font(.system(size: 16, weight: .medium)) }
+        Button { openRecordings() } label: { Image(systemName: "list.bullet").font(.system(size: 16, weight: .medium)) }
             .buttonStyle(DeckButtonStyle(feedback: feedback, round: true)).frame(width: 44, height: 44)
             .disabled(deck.recording || deck.waiting || deck.scan != nil || dragging).accessibilityLabel("Recordings")
     }
@@ -189,7 +210,10 @@ struct VoiceNotes: View {
     private func toggleMix() {
         guard deck.canPlay, !dragging else { return }
         if deck.armed { deck.disarm() }
-        else { deck.mixing.toggle() }
+        else if !deck.mixing && !learnedMix {
+            if deck.mode == .playing { deck.play() }
+            showingLesson = true
+        } else { deck.mixing.toggle() }
         feedback.tick()
     }
 
@@ -346,7 +370,7 @@ struct VoiceNotes: View {
 
     private var recent: some View {
         VStack(spacing: 0) {
-            Button { browsing = true } label: {
+            Button { openRecordings() } label: {
                 HStack { Text("Recordings").bold(); Spacer(); Image(systemName: "plus") }
                     .frame(maxHeight: .infinity).contentShape(Rectangle())
             }.accessibilityLabel("All recordings")

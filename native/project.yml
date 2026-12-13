@@ -56,7 +56,9 @@ targets:
               public.filename-extension: [stillbook]
     sources:
       - path: Still
-        excludes: [Reader]
+        excludes: [Reader, MorningLight.stillmix]
+      - path: Still/MorningLight.stillmix
+        buildPhase: resources
       - path: Still/Reader
         buildPhase: resources
     settings:
