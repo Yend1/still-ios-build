@@ -8,11 +8,16 @@ struct DeckTrack: Codable, Equatable, Identifiable {
     var level = 100
     var muted = false
     var solo = false
+    var audioExtension: String? = nil
+    var steps: UInt16? = nil
+    var plays: Int? = nil
+    var cycles: Int { plays ?? 1 }
 }
 
 struct DeckMix: Codable, Equatable {
     var version = 1
     var tracks = [DeckTrack(name: "Original")]
+    var bpm: Int? = nil
     static let limit = 12
 
     func gain(_ i: Int) -> Float {
@@ -21,10 +26,13 @@ struct DeckMix: Codable, Equatable {
     }
 
     func validate() throws {
-        guard version == 1, (1...Self.limit).contains(tracks.count),
-              tracks[0].start == 0, Set(tracks.map(\.id)).count == tracks.count,
-              tracks.allSatisfy({ !$0.name.isEmpty && $0.name.count <= 48 &&
-                  (0...100).contains($0.level) && (0...86400).contains($0.start) })
+        guard (1...2).contains(version), (40...240).contains(tempo), (1...Self.limit).contains(tracks.count),
+              Set(tracks.map(\.id)).count == tracks.count,
+              tracks.allSatisfy({ track in
+                  guard track.steps != 0, (1...64).contains(track.cycles) else { return false }
+                  if let ext = track.audioExtension, !DeckMusic.extensions.contains(ext) { return false }
+                  return !track.name.isEmpty && track.name.count <= 48 &&
+                  (0...100).contains(track.level) && (0...86400).contains(track.start) })
         else { throw MixError.invalid }
     }
 
@@ -35,7 +43,7 @@ struct DeckMix: Codable, Equatable {
     }
 
     func source(_ i: Int, _ original: URL) -> URL {
-        i == 0 ? original : Self.folder(original).appendingPathComponent(tracks[i].id.uuidString + ".m4a")
+        i == 0 ? original : Self.folder(original).appendingPathComponent(tracks[i].id.uuidString + "." + (tracks[i].audioExtension ?? "m4a"))
     }
 
     static func read(_ original: URL) throws -> Self {
@@ -100,18 +108,24 @@ struct DeckMix: Codable, Equatable {
     // Render only for sharing, transcription and placement. Live fader changes never re-encode audio.
     static func snapshot(_ original: URL) async throws -> URL {
         let mix = try read(original)
-        if mix.tracks.count == 1 && mix.gain(0) == 1 { return original }
+        if mix.tracks.count == 1 && mix.gain(0) == 1 && mix.tracks[0].start == 0 &&
+            mix.tracks[0].steps == nil && mix.tracks[0].cycles == 1 { return original }
         let timeline = AVMutableComposition()
         var levels = [AVMutableAudioMixInputParameters]()
         for i in mix.tracks.indices {
             try Task.checkCancellation()
-            let asset = AVURLAsset(url: mix.source(i, original))
+            let asset = AVURLAsset(url: try mix.playable(i, original), options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
             guard let input = try await asset.loadTracks(withMediaType: .audio).first,
                   let output = timeline.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
             else { throw MixError.invalid }
             let range = try await input.load(.timeRange)
-            let offset = CMTime(seconds: mix.tracks[i].start, preferredTimescale: 44100)
-            try output.insertTimeRange(range, of: input, at: offset)
+            var offset = CMTime(seconds: mix.tracks[i].start, preferredTimescale: 44100)
+            guard range.duration.seconds > 0, range.duration.seconds * Double(mix.tracks[i].cycles) <= 86400
+            else { throw MusicError.longLoop }
+            for _ in 0..<mix.tracks[i].cycles {
+                try output.insertTimeRange(range, of: input, at: offset)
+                offset = CMTimeAdd(offset, range.duration)
+            }
             let parameters = AVMutableAudioMixInputParameters(track: output)
             parameters.setVolume(mix.gain(i), at: .zero)
             levels.append(parameters)
@@ -149,39 +163,58 @@ enum MixError: LocalizedError {
 final class DeckTransport {
     private let players: [AVAudioPlayer]
     private var origin = 0.0
-    private var deadline = 0.0
+    private(set) var deadline = 0.0
+    private var speed = 1.0
+    private var click: AVAudioPlayer?
     let duration: Double
     private let starts: [Double]
+    private let repeats: [Int]
+    private let ends: [Double]
     private var clock = 0
-    var position: Double { min(duration, origin + max(0, players[clock].deviceCurrentTime - deadline)) }
+    var position: Double { min(duration, origin + max(0, players[clock].deviceCurrentTime - deadline) * speed) }
 
     init(_ mix: DeckMix, _ url: URL) throws {
-        let audio = try mix.tracks.indices.map { try AVAudioPlayer(contentsOf: mix.source($0, url)) }
+        try mix.validate()
+        let audio = try mix.tracks.indices.map { try AVAudioPlayer(contentsOf: mix.playable($0, url)) }
         players = audio
         starts = mix.tracks.map(\.start)
-        duration = mix.tracks.indices.map { audio[$0].duration + mix.tracks[$0].start }.max() ?? 0
+        repeats = mix.tracks.map(\.cycles)
+        ends = try mix.tracks.indices.map { i in
+            let length = audio[i].duration * Double(mix.tracks[i].cycles)
+            guard length > 0 && (mix.tracks[i].cycles == 1 || length <= 86400) else { throw MusicError.longLoop }
+            return mix.tracks[i].start + length
+        }
+        duration = ends.max() ?? 0
     }
 
     func balance(_ mix: DeckMix, volume: Int) {
         for i in players.indices { players[i].volume = mix.gain(i) * Float(volume) / 10 }
     }
 
-    func pause() { for p in players { p.stop() } }
+    func pause() { click?.stop(); click = nil; for p in players { p.stop() } }
 
-    func start(at time: Double, microphone: AVAudioRecorder? = nil) throws {
+    func start(at time: Double, microphone: AVAudioRecorder? = nil, rate: Double = 1,
+               monitor: AVAudioPlayer? = nil, preRoll: Double = 0) throws {
         pause()
         origin = time
-        let active = players.indices.filter { time < starts[$0] + players[$0].duration }
+        speed = microphone == nil ? rate : 1
+        click = monitor
+        let active = players.indices.filter { time < ends[$0] }
         for i in active {
             let p = players[i]
-            p.currentTime = max(0, time - starts[i])
+            p.enableRate = speed != 1
+            if p.enableRate { p.rate = Float(speed) }
+            let local = max(0, time - starts[i])
+            p.numberOfLoops = max(0, repeats[i] - 1 - Int(local / p.duration))
+            p.currentTime = local.truncatingRemainder(dividingBy: p.duration)
             guard p.prepareToPlay() else { throw MixError.schedule }
         }
-        clock = active.max { starts[$0] + players[$0].duration < starts[$1] + players[$1].duration } ?? 0
+        clock = active.max { ends[$0] < ends[$1] } ?? 0
         let now = microphone?.deviceCurrentTime ?? players[clock].deviceCurrentTime
-        deadline = now + (microphone == nil ? 0.045 : 0.085)
+        deadline = now + (microphone == nil ? 0.045 : 0.085) + preRoll
+        if let monitor, !monitor.play(atTime: deadline - preRoll) { pause(); throw MixError.schedule }
         for i in active {
-            guard players[i].play(atTime: deadline + max(0, starts[i] - time)) else {
+            guard players[i].play(atTime: deadline + max(0, starts[i] - time) / speed) else {
                 pause(); throw MixError.schedule
             }
         }

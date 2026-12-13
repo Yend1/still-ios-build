@@ -39,6 +39,49 @@ final class DeckMixTests: XCTestCase {
         return 2 * hypot(real, imag) / Double(n)
     }
 
+    func testMP3BeatRepeatMixdownAndBackup() async throws {
+        let pulse = try XCTUnwrap(Bundle(for: DeckMixTests.self).url(forResource: "Pulse", withExtension: "mp3"))
+        let original = try Data(contentsOf: pulse)
+        let root = try DeckMusic.create([pulse], in: dir)
+        let second = try DeckMusic.create([pulse, pulse], in: dir)
+        XCTAssertNotEqual(root, second)
+        XCTAssertEqual(try DeckMix.read(second).tracks.count, 2)
+        var mix = try DeckMusic.adding([pulse], to: root, in: DeckMix.read(root), at: 0.5)
+        XCTAssertEqual(try Data(contentsOf: mix.source(1, root)), original)
+        mix.bpm = 120
+        mix.tracks[1].steps = 0x1111
+        mix.tracks[1].plays = 2
+        try mix.save(root)
+        XCTAssertEqual(try DeckTransport(mix, root).duration, 4.5, accuracy: 0.02)
+        XCTAssertEqual(try PracticeClick.make(bpm: 120).duration, 2, accuracy: 0.001)
+        let render = try await DeckMix.snapshot(root)
+        defer { try? FileManager.default.removeItem(at: render) }
+        for time in [0.08, 0.58, 1.08, 2.58, 4.08] {
+            XCTAssertGreaterThan(try amplitude(render, 660, at: time), 0.025)
+        }
+        for time in [0.35, 0.85, 2.35, 3.85] {
+            XCTAssertLessThan(try amplitude(render, 660, at: time), 0.005)
+        }
+        let backup = try DeckArchive.write(root, title: "Pulse")
+        defer { try? FileManager.default.removeItem(at: backup) }
+        let restored = try DeckArchive.restore(backup, into: dir)
+        XCTAssertEqual(try DeckMix.read(restored), mix)
+        XCTAssertEqual(try Data(contentsOf: mix.source(1, restored)), original)
+        XCTAssertEqual(try Data(contentsOf: root), original)
+    }
+
+    func testInvalidBatchDoesNotChangeSong() throws {
+        let root = try tone("Original", 220)
+        let mix = DeckMix()
+        try mix.save(root)
+        let invalid = dir.appendingPathComponent("broken.mp3")
+        try Data([1,2,3]).write(to: invalid)
+        XCTAssertThrowsError(try DeckMusic.adding([root, invalid], to: root, in: mix, at: 0))
+        XCTAssertThrowsError(try DeckMusic.adding(Array(repeating: root, count: 12), to: root, in: mix, at: 0))
+        XCTAssertEqual(try DeckMix.read(root), mix)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: DeckMix.folder(root).path), ["mix.json"])
+    }
+
     func testRenderedOffsetBalanceMuteSoloAndImmutablePageCopy() async throws {
         let root = try tone("Rain", 400)
         let original = try Data(contentsOf: root)

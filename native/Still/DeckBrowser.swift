@@ -28,6 +28,7 @@ struct DeckBrowser: View {
     @State private var search = ""
     @State private var busy = false
     @State private var restore = false
+    @State private var music = false
     @State private var delivery: DeckDelivery?
     @AppStorage(VoiceNoteNaming.enabledKey) private var automaticTitles = true
     @AppStorage(DeckSounds.levelKey) private var effectsLevel = DeckSounds.defaultLevel
@@ -40,6 +41,16 @@ struct DeckBrowser: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    Button("New recording", systemImage: "plus.circle") {
+                        deck.select(nil)
+                        dismiss()
+                    }
+                    Button("Import audio", systemImage: "music.note.list") { music = true }
+                } footer: {
+                    Text("Select one or more MP3, WAV, AIFF, CAF or M4A files to start a song. Record adds a take to the loaded song. New recording starts with a blank reel.")
+                }
+                Section("Recordings") { rows(matches) }
                 if #available(iOS 26, *) {
                     Toggle("Automatically name voice notes", isOn: $automaticTitles)
                         .onChange(of: automaticTitles) { _, enabled in
@@ -76,7 +87,6 @@ struct DeckBrowser: View {
                 } footer: {
                     Text("Tap the recorder display to mix. Use Back up tracks in a recording’s menu to save an editable .stillmix file. Restoring creates a new recording.")
                 }
-                Section("Recordings") { rows(matches) }
             }
             .disabled(busy)
             .overlay { if busy { ProgressView("Preparing audio…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)) } }
@@ -85,6 +95,24 @@ struct DeckBrowser: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(busy) } }
             .interactiveDismissDisabled(busy)
             .sheet(item: $delivery) { DeckShare(delivery: $0) }
+            .fileImporter(isPresented: $music, allowedContentTypes: DeckMusic.formats, allowsMultipleSelection: true) { result in
+                do {
+                    let sources = try result.get()
+                    guard !sources.isEmpty else { return }
+                    busy = true
+                    Task {
+                        defer { busy = false }
+                        do {
+                            let url = try await Task.detached(priority: .userInitiated) {
+                                try DeckMusic.create(sources, in: DeckFiles.directory())
+                            }.value
+                            await deck.reload(prefer: url)
+                            if deck.canPlay { deck.mixing = true }
+                            dismiss()
+                        } catch { deck.error = error.localizedDescription }
+                    }
+                } catch { deck.error = error.localizedDescription }
+            }
             .fileImporter(isPresented: $restore, allowedContentTypes: [.stillMix]) { result in
                 do {
                     let url = try result.get()
@@ -127,7 +155,7 @@ struct DeckBrowser: View {
                             Text(file.name)
                             Text(file.date, format: .dateTime.month().day().hour().minute()).font(.caption).foregroundStyle(.secondary)
                         }
-                    } icon: { Image(systemName: file.audio ? "waveform" : "doc") }
+                    } icon: { Image(systemName: deck.selected == file.url ? "checkmark.circle.fill" : "waveform") }
                         .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 Menu {

@@ -7,6 +7,9 @@ targets:
     platform: iOS
     sources:
       - path: FocusedTests
+        excludes: [Pulse.mp3]
+      - path: FocusedTests/Pulse.mp3
+        buildPhase: resources
       - path: FocusedUITests/Fixtures/Landscape.epub
         buildPhase: resources
     dependencies:

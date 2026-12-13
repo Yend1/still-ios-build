@@ -95,6 +95,18 @@ enum DeckMotion {
     @Published var trackIndex = 0
     @Published var mixing = false
     @Published private(set) var armed = false
+    @Published var countIn = false
+    @Published var metronome = false
+    @Published private(set) var beatsLeft = 0
+    @Published var practiceRate = 1.0
+    @Published var loopOn = false
+    @Published var loopA = 0.0
+    @Published var loopB = 0.0
+    @Published private(set) var importing = false
+    var validLoop: Bool { loopB <= duration && loopB - loopA >= 0.5 }
+    var bpm: Int { mix.tempo }
+    private var micStartTime = 0.0
+    private var soloClick: AVAudioPlayer?
     private var takeStart: Double?
     private var dirty = false
     private var envelopes: [[CGFloat]] = []
@@ -114,7 +126,8 @@ enum DeckMotion {
         waveform = Task {
             let task = Task.detached(priority: .utility) {
                 snapshot.tracks.indices.map { i in
-                    Self.samples(snapshot.source(i, url), start: snapshot.tracks[i].start, timeline: length)
+                    guard let audio = try? snapshot.playable(i, url) else { return [CGFloat]() }
+                    return Self.samples(audio, start: snapshot.tracks[i].start, timeline: length, cycles: snapshot.tracks[i].cycles)
                 }
             }
             let points = await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
@@ -125,6 +138,26 @@ enum DeckMotion {
         }
     }
     var track: DeckTrack { mix.tracks[trackIndex] }
+
+    func setTempo(_ value: Int) {
+        guard !recording && !waiting && !importing else { return }
+        var next = mix
+        next.bpm = min(240, max(40, value))
+        if selected == nil { mix = next; return }
+        next.version = 2
+        do { try applyArrangement(next) } catch { self.error = error.localizedDescription }
+    }
+
+    private func clickPlayer(at point: Double, lead: Bool = false, rate: Double = 1) throws -> AVAudioPlayer? {
+        guard metronome || lead else { return nil }
+        let audio = try PracticeClick.make(bpm: bpm)
+        audio.volume = Float(volume) / 10
+        audio.numberOfLoops = metronome ? -1 : 0
+        if !lead { audio.currentTime = point.truncatingRemainder(dividingBy: audio.duration) }
+        if rate != 1 { audio.enableRate = true; audio.rate = Float(rate) }
+        guard audio.prepareToPlay() else { throw MixError.schedule }
+        return audio
+    }
 
     func arm() {
         guard canPlay, mix.tracks.count < DeckMix.limit else { return }
@@ -159,6 +192,55 @@ enum DeckMotion {
                 dirty = false
             }
         }
+    }
+
+    func applyArrangement(_ next: DeckMix) throws {
+        guard canPlay, let selected, next.tracks.map(\.id) == mix.tracks.map(\.id) else { throw MixError.invalid }
+        let point = elapsed
+        let updated = try DeckTransport(next, selected)
+        try next.save(selected)
+        dirty = false
+        stop()
+        mix = next
+        player = updated
+        duration = updated.duration
+        updated.balance(mix, volume: volume)
+        scrub(to: point < duration ? point : 0)
+        loadWave(selected)
+    }
+
+    func addRecording(_ url: URL, at point: Double) async {
+        guard canPlay else { return }
+        importing = true
+        defer { importing = false }
+        do {
+            let source = try await DeckMix.snapshot(url)
+            defer { if source != url { try? FileManager.default.removeItem(at: source) } }
+            importing = false
+            await importParts([source], at: point)
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func importParts(_ urls: [URL], at point: Double) async {
+        guard canPlay, let original = selected else { return }
+        if mode == .playing { play() }
+        flushMix()
+        let snapshot = mix
+        importing = true
+        defer { importing = false }
+        do {
+            let next = try await Task.detached(priority: .userInitiated) {
+                try DeckMusic.adding(urls, to: original, in: snapshot, at: point)
+            }.value
+            importing = false
+            guard selected == original, !recording else { return }
+            select(files.first(where: { $0.url == original }) ?? DeckFile(url: original, date: Date()))
+            if canPlay {
+                trackIndex = next.tracks.count - 1
+                scrub(to: point)
+                mixing = true
+            }
+        } catch { self.error = error.localizedDescription }
     }
 
     func removeTrack() {
@@ -196,7 +278,7 @@ enum DeckMotion {
     var recordings: [DeckFile] { files.filter(\.audio) }
     private var reelContact: UUID?
     var recording: Bool { mode == .recording || mode == .held }
-    var canPlay: Bool { player != nil && !waiting && !recording && scan == nil }
+    var canPlay: Bool { player != nil && !waiting && !recording && !importing && scan == nil }
 
     func prepareControls(level: Double) {
         guard !recording, !waiting else { return }
@@ -267,20 +349,27 @@ enum DeckMotion {
             let found = try await Task.detached(priority: .userInitiated) { try DeckFiles.list() }.value
             guard reloadID == token else { return }
             files = found
-            guard !recording, !waiting else { return }
-            let choice = recordings.first(where: { $0.url == prefer }) ?? recordings.first(where: { $0.url == selected }) ?? recordings.first
+            guard !recording, !waiting, !importing else { return }
+            let choice = recordings.first(where: { $0.url == prefer }) ?? recordings.first(where: { $0.url == selected })
             if choice?.url != selected || (choice != nil && player == nil) { select(choice) }
         } catch { self.error = error.localizedDescription }
     }
 
     func select(_ file: DeckFile?) {
-        guard !recording, !waiting else { return }
+        guard !recording, !waiting, !importing else { return }
         stop()
         waveform?.cancel()
         trackIndex = 0
         mixing = false
         dirty = false
         mix = DeckMix()
+        let changed = selected != file?.url
+        if changed {
+            practiceRate = 1
+            loopOn = false
+            loopA = 0
+            loopB = 0
+        }
         selected = file?.url
         player = nil
         levels = []
@@ -293,11 +382,12 @@ enum DeckMotion {
             transport.balance(mix, volume: volume)
             player = transport
             duration = transport.duration
+            if changed || loopB == 0 { loopB = duration }
             loadWave(url)
         } catch { self.error = "This clip can’t be played. You can still share the file." }
     }
 
-    nonisolated static func samples(_ url: URL, start: Double = 0, timeline: Double? = nil) -> [CGFloat] {
+    nonisolated static func samples(_ url: URL, start: Double = 0, timeline: Double? = nil, cycles: Int = 1) -> [CGFloat] {
         guard let f = try? AVAudioFile(forReading: url), f.length > 0,
               let buffer = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: 1024) else { return [] }
         var values: [CGFloat] = []
@@ -305,8 +395,8 @@ enum DeckMotion {
         for i in 0..<96 {
             if Task.isCancelled { return [] }
             let frame = timeline.map { Int64(($0 * Double(i) / 96 - start) * f.processingFormat.sampleRate) } ?? Int64(i) * length / 96
-            guard frame >= 0, frame < length else { values.append(0); continue }
-            f.framePosition = frame
+            guard frame >= 0, frame / length < Int64(cycles) else { values.append(0); continue }
+            f.framePosition = frame % length
             guard (try? f.read(into: buffer, frameCount: 1024)) != nil, let data = buffer.floatChannelData else { break }
             var peak: Float = 0
             for n in 0..<Int(buffer.frameLength) { peak = max(peak, abs(data[0][n])) }
@@ -325,7 +415,7 @@ enum DeckMotion {
         guard canPlay, let player, time.isFinite else { return }
         elapsed = min(duration, max(0, time))
         if mode == .playing {
-            do { try player.start(at: elapsed) }
+            do { try beginPlayback(player) }
             catch { stop(); self.error = error.localizedDescription }
         } else if mode == .ready { mode = .paused }
     }
@@ -344,13 +434,20 @@ enum DeckMotion {
             updateScan(scan)
         } else if let recorder {
             guard mode == .recording else { return }
+            if beatsLeft > 0 {
+                let left = max(0, micStartTime - recorder.deviceCurrentTime)
+                let value = min(4, Int(ceil(left * Double(bpm) / 60)))
+                if value != beatsLeft { beatsLeft = value }
+                if value > 0 { return }
+            }
             elapsed = (takeStart ?? 0) + recorder.currentTime
             recorder.updateMeters()
             levels.append(CGFloat(max(0, min(1, (recorder.averagePower(forChannel: 0) + 55) / 55))))
             if levels.count > 96 { levels.removeFirst() }
         } else if let player, mode == .playing {
             elapsed = player.position
-            if elapsed >= duration { stop(); sound(.release) }
+            if loopOn && validLoop && elapsed >= loopB { scrub(to: loopA) }
+            else if elapsed >= duration { stop(); sound(.release) }
         }
     }
 
@@ -384,8 +481,16 @@ enum DeckMotion {
     }
 
     func record(haptics: Bool) {
-        guard !waiting, !recording, scan == nil else { return }
-        let point = armed ? elapsed : nil
+        guard !waiting, !recording, !importing, scan == nil else { return }
+        if selected != nil && !canPlay { error = "Open a playable recording or choose New recording."; return }
+        if selected != nil && mix.tracks.count >= DeckMix.limit {
+            error = "All 12 tracks are in use. Back up the mix before deleting a part, or choose New recording."
+            return
+        }
+        // Stop and rewind change position only. A loaded song always gets another take.
+        let point: Double? = selected == nil ? nil : (mode == .playing ? player?.position : elapsed)
+        loopOn = false
+        practiceRate = 1
         stop()
         mixing = false
         waiting = true
@@ -430,17 +535,30 @@ enum DeckMotion {
     func startCapture(_ mic: AVAudioRecorder, offset: Double? = nil) throws {
         mic.isMeteringEnabled = true
         mic.delegate = self
+        let monitor = try clickPlayer(at: offset ?? 0, lead: countIn)
+        let lead = countIn ? (monitor?.duration ?? 0) : 0
         if let offset {
             guard let player, selected != nil, mic.prepareToRecord() else { throw MixError.schedule }
-            try player.start(at: offset, microphone: mic)
+            try player.start(at: offset, microphone: mic, monitor: monitor, preRoll: lead)
+            micStartTime = player.deadline
         } else {
-            guard mic.record() else { throw CocoaError(.fileWriteUnknown) }
+            if let monitor {
+                guard mic.prepareToRecord() else { throw MixError.schedule }
+                let time = mic.deviceCurrentTime + 0.085
+                micStartTime = time + lead
+                guard monitor.play(atTime: time), mic.record(atTime: micStartTime) else {
+                    monitor.stop(); throw MixError.schedule
+                }
+                soloClick = monitor
+            } else {
+                guard mic.record() else { throw CocoaError(.fileWriteUnknown) }
+            }
             player = nil
             selected = nil
             trackIndex = 0
-            mix = DeckMix()
             duration = 0
         }
+        beatsLeft = countIn ? 4 : 0
         takeStart = offset
         waveform?.cancel()
         recorder = mic
@@ -451,8 +569,9 @@ enum DeckMotion {
     }
 
     @discardableResult func holdReel() -> UUID? {
-        guard mode == .recording, let recorder else { return nil }
+        guard mode == .recording, let recorder, beatsLeft == 0 else { return nil }
         recorder.pause()
+        soloClick?.pause()
         player?.pause()
         elapsed = (takeStart ?? 0) + recorder.currentTime
         timer?.invalidate()
@@ -468,8 +587,12 @@ enum DeckMotion {
         reelContact = nil
         if cancelled { stop(); return }
         do {
-            if let player, takeStart != nil { try player.start(at: elapsed, microphone: recorder) }
-            else if !recorder.record() { throw MixError.schedule }
+            if let player, takeStart != nil {
+                try player.start(at: elapsed, microphone: recorder, monitor: clickPlayer(at: elapsed))
+            } else if let soloClick, metronome {
+                let time = recorder.deviceCurrentTime + 0.085
+                guard soloClick.play(atTime: time), recorder.record(atTime: time) else { throw MixError.schedule }
+            } else if !recorder.record() { throw MixError.schedule }
         } catch {
             stop()
             self.error = "Recording couldn’t resume. Check the saved take in Recordings."
@@ -482,6 +605,10 @@ enum DeckMotion {
     func toggleReelForAccessibility() {
         if let reelContact { releaseReel(reelContact, cancelled: false) }
         else { holdReel() }
+    }
+
+    private func beginPlayback(_ player: DeckTransport) throws {
+        try player.start(at: elapsed, rate: practiceRate, monitor: clickPlayer(at: elapsed, rate: practiceRate))
     }
 
     func play() {
@@ -497,7 +624,8 @@ enum DeckMotion {
             try activatePlayback()
             armed = false
             if elapsed >= duration { elapsed = 0 }
-            try player.start(at: elapsed)
+            if loopOn && validLoop && (elapsed < loopA || elapsed >= loopB) { elapsed = loopA }
+            try beginPlayback(player)
             mode = .playing
             startClock()
         } catch { deactivate(); self.error = error.localizedDescription }
@@ -520,6 +648,10 @@ enum DeckMotion {
         request = UUID()
         waiting = false
         let clip = recorder
+        let cancelledLead = beatsLeft > 0 && (clip?.deviceCurrentTime ?? 0) < micStartTime
+        beatsLeft = 0
+        soloClick?.stop()
+        soloClick = nil
         recorder = nil
         clip?.stop()
         player?.pause()
@@ -530,6 +662,11 @@ enum DeckMotion {
         deactivate()
         if wasWaiting { effects?.prepare() }
         if let url = clip?.url {
+            if cancelledLead {
+                try? FileManager.default.removeItem(at: url)
+                if let selected { loadWave(selected) }
+                return
+            }
             if let point, let selected {
                 do {
                     let updated = try mix.appending(url, at: point, to: selected)
@@ -540,8 +677,15 @@ enum DeckMotion {
                     Task { await reload(prefer: selected) }
                 }
             } else {
+                if mix.bpm != nil {
+                    do { try mix.save(url) } catch { self.error = error.localizedDescription }
+                }
+                // Select synchronously so a fast second press cannot create a separate memo.
+                let saved = DeckFile(url: url, date: Date())
+                files.insert(saved, at: 0)
+                select(saved)
                 VoiceNoteNaming.shared.enqueue(url)
-                Task { await reload(prefer: url) }
+                Task { await reload() }
             }
         }
     }

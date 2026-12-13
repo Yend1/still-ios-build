@@ -12,6 +12,7 @@ struct VoiceNotes: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var posture: NotebookFoldIntent.Status?
     @State private var browsing = false
+    @State private var practice = false
     @State private var launched = false
     @AppStorage(DeckSounds.levelKey) private var effectsLevel = DeckSounds.defaultLevel
     @AppStorage(ReelFeel.enabledKey) private var reelHaptics = true
@@ -94,7 +95,14 @@ struct VoiceNotes: View {
                     knob(min(w * 0.15, h * 0.18)).position(x: w * 0.887, y: h * 0.89)
                     keys.frame(width: w * 0.55, height: h * 0.166).position(x: w * 0.275, y: h * 0.917)
                 }
-            }.frame(width: w, height: h).foregroundStyle(Color(white: 0.13))
+                if !deck.mixing {
+                    practiceButton.position(x: w * (closed ? (w <= h ? 0.918 : 0.58) : 0.523),
+                                            y: h * (closed ? (w <= h ? 0.083 : 0.107) : 0.068))
+                }
+                if deck.importing {
+                    ProgressView("Importing audio…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                }
+            }.frame(width: w, height: h).foregroundStyle(Color(white: 0.13)).disabled(deck.importing)
         }
         .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
         .preferredColorScheme(.light).statusBarHidden().persistentSystemOverlays(.hidden)
@@ -138,6 +146,7 @@ struct VoiceNotes: View {
             }
         }
         .onDisappear { feedback.spin(.still); feedback.suspend(); deck.closeControls() }
+        .sheet(isPresented: $practice) { GuitarPractice(deck: deck) }
         .sheet(isPresented: $browsing) { DeckBrowser(deck: deck) }
         .alert("Voice notes", isPresented: alerting) { Button("OK") {} } message: { Text(deck.error ?? "") }
     }
@@ -154,6 +163,17 @@ struct VoiceNotes: View {
     private func openRecordings() {
         if deck.mode == .playing { deck.play() }
         browsing = true
+    }
+
+    private var practiceButton: some View {
+        Button {
+            if deck.mode == .playing { deck.play() }
+            practice = true
+        } label: {
+            Image(systemName: "metronome").font(.system(size: 17, weight: .medium))
+                .foregroundStyle(deck.countIn || deck.metronome || deck.loopOn || deck.practiceRate != 1 ? Color.orange : Color.primary)
+        }.buttonStyle(DeckButtonStyle(feedback: feedback, round: true)).frame(width: 44, height: 44)
+            .disabled(deck.recording || deck.waiting || deck.scan != nil || dragging).accessibilityLabel("Practice")
     }
 
     private var filesButton: some View {
@@ -177,7 +197,12 @@ struct VoiceNotes: View {
     }
 
     private var display: some View {
-        let label = deck.waiting ? "MIC" : (deck.mode == .held ? "PAUSED" : deck.recording ? "REC" : deck.mode.rawValue.uppercased())
+        let label: String
+        if deck.beatsLeft > 0 { label = "COUNT \(deck.beatsLeft)" }
+        else if deck.waiting { label = "MIC" }
+        else if deck.mode == .held { label = "PAUSED" }
+        else if deck.recording { label = "REC \(deck.selected == nil ? 1 : deck.mix.tracks.count + 1)" }
+        else { label = deck.mode.rawValue.uppercased() }
         let title = deck.armed ? "ARMED \(deck.mix.tracks.count + 1)" : deck.scan?.direction.rawValue ?? label
         let badge = deck.mixing ? String(format: "TRK %02d  %d", deck.trackIndex + 1, deck.track.level)
             : deck.armed ? "CANCEL" : "MIX \(deck.mix.tracks.count) TRK"
@@ -322,7 +347,7 @@ struct VoiceNotes: View {
 
     private var keys: some View {
         HStack(spacing: 3) {
-            key("Record", "circle.fill", deck.recording, !deck.mixing && !deck.recording && !deck.waiting && deck.scan == nil && !dragging, .record) {
+            key("Record", "circle.fill", deck.recording, !deck.recording && !deck.waiting && deck.scan == nil && !dragging, .record) {
                 deck.record(haptics: allowRecordingFeedback)
             }
             key(deck.mode == .playing ? "Pause" : "Play", deck.mode == .playing ? "pause.fill" : "play.fill", deck.mode == .playing || deck.scan?.resume == true || resumeAfterDrag, deck.canPlay && !dragging, deck.mode == .playing ? .pause : .play, deck.play)
@@ -341,12 +366,15 @@ struct VoiceNotes: View {
             VStack(spacing: 7) {
                 Image(systemName: symbol).font(.system(size: 20, weight: .medium))
                     .foregroundStyle(symbol == "circle.fill" ? Color(red: 1, green: 0.32, blue: 0) : Color(white: 0.11))
-                Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7)
+                Text(title == "Record" && deck.selected != nil && !deck.recording
+                     ? (deck.mix.tracks.count == DeckMix.limit ? "12 max" : "Record +\(deck.mix.tracks.count + 1)") : title)
+                    .font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7)
             }
         }.buttonStyle(DeckButtonStyle(feedback: feedback, engaged: active, onPress: {
             if click == .stop { stopTransport() }
             else if let click { deck.sound(click) }
-        })).disabled(!enabled)
+        })).disabled(!enabled).accessibilityLabel(title)
+            .accessibilityHint(title == "Record" && deck.selected != nil ? "Add a new track to this song" : "")
     }
 
     private var recent: some View {
@@ -365,7 +393,9 @@ struct VoiceNotes: View {
                             Capsule().fill(clip.url == deck.selected ? Color.orange : Color.gray).frame(width: 4, height: 18)
                             Text(clip.name).lineLimit(1)
                             Spacer()
-                            ClipDuration(url: clip.url)
+                            if clip.url == deck.selected {
+                                Text(DeckMotion.time(deck.duration)).monospacedDigit().foregroundStyle(.secondary)
+                            } else { ClipDuration(url: clip.url) }
                         }.frame(maxHeight: .infinity).contentShape(Rectangle())
                     }
                     Divider()

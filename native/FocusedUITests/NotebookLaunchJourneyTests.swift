@@ -65,6 +65,7 @@ import XCTest
             // First tap opens the actual mixer without a tutorial or a practice session.
             waitForHittable(app.buttons["mix-track-1"].firstMatch, in: app)
             tapButton("Add track", in: app)
+            tapButton("Record a take", in: app)
             XCTAssertTrue((lcd.value as? String)?.contains("ARMED 2") == true)
             tapButton("Record", in: app)
             waitForHittable(disc, in: app)
@@ -106,6 +107,20 @@ import XCTest
             tapButton("Play", in: app)
             waitForHittable(app.buttons["Pause"], in: app)
             tapButton("Stop", in: app)
+            // At zero, Record alone must add another take and retain the mix.
+            tapButton("Record", in: app)
+            waitForHittable(disc, in: app)
+            Thread.sleep(forTimeInterval: 1)
+            tapButton("Stop", in: app)
+            waitForHittable(app.buttons["Play"], in: app)
+            XCTAssertTrue((lcd.value as? String)?.contains("MIX 3 TRK") == true)
+            lcd.tap()
+            waitForHittable(app.buttons["mix-track-3"].firstMatch, in: app)
+            XCTAssertTrue(app.buttons["mix-track-1"].firstMatch.exists)
+            XCTAssertTrue(row.exists)
+            tapButton("Arrange", in: app)
+            XCTAssertTrue(app.switches["16-step beat"].firstMatch.waitForExistence(timeout: 5))
+            tapButton("Cancel", in: app)
             app.terminate()
         }
     }
