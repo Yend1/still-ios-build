@@ -166,7 +166,12 @@ final class DeckMixTests: XCTestCase {
         let lesson = MixLesson()
         defer { lesson.finish() }
         lesson.demonstrate(volume: 1)
-        try await Task.sleep(nanoseconds: 350_000_000)
+        // The simulator may not schedule the first frame before a single sleep
+        // expires. Wait for a real cue advance, then prove pause freezes it.
+        let deadline = ProcessInfo.processInfo.systemUptime + 10
+        while lesson.time == 0 && lesson.playing && ProcessInfo.processInfo.systemUptime < deadline {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
         lesson.pause()
         let paused = lesson.time
         XCTAssertGreaterThan(paused, 0, lesson.problem ?? "")

@@ -225,11 +225,16 @@ import XCTest
         field.tap()
         field.typeText("Planning")
         rename.buttons["Save"].tap()
-        waitForHittable(page, in: editor)
-        XCTAssertEqual(page.label, "Planning")
+        XCTAssertTrue(rename.waitForNonExistence(timeout: 15))
+        // The sheet recreates its title during save. Resolve the new button
+        // by both identifier and updated label, then actually open that page.
+        let savedTitle = editor.buttons.matching(NSPredicate(
+            format: "identifier == %@ AND label == %@", "page-title-2", "Planning")).firstMatch
+        XCTAssertTrue(savedTitle.waitForExistence(timeout: 15), editor.debugDescription)
+        XCTAssertEqual(savedTitle.label, "Planning")
         XCTAssertEqual(editor.descendants(matching: .any)["page-title-1"].firstMatch.label, "Page 1")
-        page.tap()
-        XCTAssertTrue(page.waitForNonExistence(timeout: 5))
+        savedTitle.tap()
+        XCTAssertTrue(savedTitle.waitForNonExistence(timeout: 12))
         showTools(in: editor)
         XCTAssertEqual(editor.buttons["Page overview"].firstMatch.value as? String, "Page 2 of 2")
         editor.terminate()
