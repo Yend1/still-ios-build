@@ -85,6 +85,7 @@ jobs:
           elif [[ "${{ inputs.task }}" == desk-voice-* ]]; then
           test_args+=(-only-testing:StillFocusedTests/DeckMixTests -only-testing:StillFocusedTests/DeckTransportTests -only-testing:StillFocusedTests/VoiceTitleTests -only-testing:StillFocusedTests/LibraryCoverThumbnailTests -only-testing:StillFocusedTests/PositionedTextTests
                      -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testDoubleTapPageNameAndNotebookName
+                     -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testOverdubWithThreeHoldsAndMixFromBothDesks
                      -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testVoiceRecorderFromBothDesks
                      -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testPlaceMoveAndPlayVoiceNote
                      -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testHoldingRecordingDiscExcludesHeldTimeFromSavedTake)

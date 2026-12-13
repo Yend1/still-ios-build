@@ -65,7 +65,9 @@ struct DeckMix: Codable, Equatable {
     func appending(_ take: URL, at start: Double, to original: URL) throws -> Self {
         guard try AVAudioFile(forReading: take).length > 0 else { throw MixError.empty }
         var next = self
-        next.tracks.append(DeckTrack(name: "Track \(tracks.count + 1)", start: start))
+        // Leave a monitored solo group audible and include the new part on playback.
+        let solo = tracks.contains(where: \.solo)
+        next.tracks.append(DeckTrack(name: "Track \(tracks.count + 1)", start: start, solo: solo))
         try next.validate()
         try FileManager.default.createDirectory(at: Self.folder(original), withIntermediateDirectories: true)
         let target = next.source(tracks.count, original)
@@ -150,7 +152,8 @@ final class DeckTransport {
     private var deadline = 0.0
     let duration: Double
     private let starts: [Double]
-    var position: Double { min(duration, origin + max(0, players[0].deviceCurrentTime - deadline)) }
+    private var clock = 0
+    var position: Double { min(duration, origin + max(0, players[clock].deviceCurrentTime - deadline)) }
 
     init(_ mix: DeckMix, _ url: URL) throws {
         let audio = try mix.tracks.indices.map { try AVAudioPlayer(contentsOf: mix.source($0, url)) }
@@ -174,7 +177,8 @@ final class DeckTransport {
             p.currentTime = max(0, time - starts[i])
             guard p.prepareToPlay() else { throw MixError.schedule }
         }
-        let now = microphone?.deviceCurrentTime ?? players[0].deviceCurrentTime
+        clock = active.max { starts[$0] + players[$0].duration < starts[$1] + players[$1].duration } ?? 0
+        let now = microphone?.deviceCurrentTime ?? players[clock].deviceCurrentTime
         deadline = now + (microphone == nil ? 0.045 : 0.085)
         for i in active {
             guard players[i].play(atTime: deadline + max(0, starts[i] - time)) else {

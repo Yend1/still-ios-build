@@ -42,6 +42,72 @@ import XCTest
         XCTAssertGreaterThan(clip.frame.midY, y + 30)
     }
 
+    func testOverdubWithThreeHoldsAndMixFromBothDesks() throws {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for posture in ["closed", "flat"] {
+            let app = launch(posture: posture)
+            tapButton(posture == "closed" ? "sticky-voice-note" : "library-voice-note", in: app)
+            tapButton("Record", in: app)
+            let permission = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+            if permission.waitForExistence(timeout: 2) {
+                let allow = permission.buttons.matching(NSPredicate(format: "label IN %@", ["Allow", "OK"])).firstMatch
+                if allow.exists { allow.tap() }
+            }
+            let disc = app.buttons["Recording disc"].firstMatch
+            let lcd = app.descendants(matching: .any)["Recorder display"].firstMatch
+            waitForHittable(disc, in: app)
+            Thread.sleep(forTimeInterval: 4)
+            tapButton("Stop", in: app)
+            waitForHittable(app.buttons["Play"], in: app)
+            let middle = CGVector(dx: 0.5, dy: 0.5)
+            app.descendants(matching: .any)["Fast forward"].firstMatch.coordinate(withNormalizedOffset: middle).press(forDuration: 0.08)
+            lcd.tap()
+            tapButton("Add track", in: app)
+            XCTAssertTrue((lcd.value as? String)?.contains("ARMED 2") == true)
+            tapButton("Record", in: app)
+            waitForHittable(disc, in: app)
+            for _ in 0..<3 {
+                Thread.sleep(forTimeInterval: 0.45)
+                disc.coordinate(withNormalizedOffset: middle).press(forDuration: 0.75)
+                XCTAssertEqual(disc.value as? String, "Recording")
+            }
+            tapButton("Stop", in: app)
+            waitForHittable(app.buttons["Play"], in: app)
+            XCTAssertTrue((lcd.value as? String)?.contains("MIX 2 TRK") == true)
+            lcd.tap()
+            let row = app.buttons["mix-track-2"].firstMatch
+            waitForHittable(row, in: app)
+            row.tap()
+            let reel = app.descendants(matching: .any)["Track level"].firstMatch
+            waitForHittable(reel, in: app)
+            let right = reel.coordinate(withNormalizedOffset: CGVector(dx: 0.87, dy: 0.5))
+            let top = reel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.13))
+            right.press(forDuration: 0.15, thenDragTo: top)
+            let adjusted = try XCTUnwrap(Int(reel.value as? String ?? ""))
+            XCTAssertLessThan(adjusted, 100)
+            XCTAssertGreaterThan(adjusted, 0)
+            for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+                XCUIDevice.shared.orientation = orientation
+                waitForHittable(row, in: app)
+                XCTAssertEqual(reel.value as? String, String(adjusted))
+                tapButton("Mute", in: app)
+                XCTAssertTrue((row.value as? String)?.contains("muted") == true)
+                tapButton("Solo", in: app)
+                XCTAssertTrue((row.value as? String)?.contains("solo") == true)
+                tapButton("Solo", in: app)
+                let proof = XCTAttachment(screenshot: app.screenshot())
+                proof.name = "Mixer \(posture) \(orientation.rawValue)"
+                proof.lifetime = .keepAlways
+                add(proof)
+            }
+            tapButton("Done", in: app)
+            tapButton("Play", in: app)
+            waitForHittable(app.buttons["Pause"], in: app)
+            tapButton("Stop", in: app)
+            app.terminate()
+        }
+    }
+
     func testHoldingRecordingDiscExcludesHeldTimeFromSavedTake() throws {
         let app = launch(posture: "closed")
         tapButton("sticky-voice-note", in: app)

@@ -97,6 +97,33 @@ enum DeckMotion {
     @Published private(set) var armed = false
     private var takeStart: Double?
     private var dirty = false
+    private var envelopes: [[CGFloat]] = []
+    private func redrawWave() {
+        guard envelopes.count == mix.tracks.count else { return }
+        var result = [CGFloat](repeating: 0, count: 96)
+        for i in mix.tracks.indices {
+            let gain = CGFloat(mix.gain(i))
+            for j in envelopes[i].indices { result[j] = min(1, result[j] + envelopes[i][j] * gain) }
+        }
+        levels = result
+    }
+    private func loadWave(_ url: URL) {
+        waveform?.cancel()
+        let snapshot = mix, length = duration
+        envelopes = []
+        waveform = Task {
+            let task = Task.detached(priority: .utility) {
+                snapshot.tracks.indices.map { i in
+                    Self.samples(snapshot.source(i, url), start: snapshot.tracks[i].start, timeline: length)
+                }
+            }
+            let points = await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
+            if !Task.isCancelled, selected == url, !recording {
+                envelopes = points
+                redrawWave()
+            }
+        }
+    }
     var track: DeckTrack { mix.tracks[trackIndex] }
 
     func arm() {
@@ -116,6 +143,7 @@ enum DeckMotion {
         next.tracks[trackIndex].level = min(100, max(0, next.tracks[trackIndex].level))
         mix = next
         player?.balance(mix, volume: volume)
+        redrawWave()
         dirty = true
         if commit { flushMix() }
     }
@@ -148,6 +176,7 @@ enum DeckMotion {
             player = updated
             duration = updated.duration
             updated.balance(mix, volume: volume)
+            loadWave(selected)
             try FileManager.default.removeItem(at: url)
         } catch { self.error = error.localizedDescription }
     }
@@ -264,22 +293,20 @@ enum DeckMotion {
             transport.balance(mix, volume: volume)
             player = transport
             duration = transport.duration
-            waveform = Task {
-                let task = Task.detached(priority: .utility) { Self.samples(url) }
-                let points = await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
-                if !Task.isCancelled, selected == url, !recording { levels = points }
-            }
+            loadWave(url)
         } catch { self.error = "This clip can’t be played. You can still share the file." }
     }
 
-    nonisolated static func samples(_ url: URL) -> [CGFloat] {
+    nonisolated static func samples(_ url: URL, start: Double = 0, timeline: Double? = nil) -> [CGFloat] {
         guard let f = try? AVAudioFile(forReading: url), f.length > 0,
               let buffer = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: 1024) else { return [] }
         var values: [CGFloat] = []
         let length = f.length
         for i in 0..<96 {
             if Task.isCancelled { return [] }
-            f.framePosition = Int64(i) * length / 96
+            let frame = timeline.map { Int64(($0 * Double(i) / 96 - start) * f.processingFormat.sampleRate) } ?? Int64(i) * length / 96
+            guard frame >= 0, frame < length else { values.append(0); continue }
+            f.framePosition = frame
             guard (try? f.read(into: buffer, frameCount: 1024)) != nil, let data = buffer.floatChannelData else { break }
             var peak: Float = 0
             for n in 0..<Int(buffer.frameLength) { peak = max(peak, abs(data[0][n])) }
