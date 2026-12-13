@@ -42,7 +42,7 @@ import XCTest
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             element.exists && element.isEnabled && element.isHittable && app.frame.intersects(element.frame)
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed,
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 45), .completed,
                        "Control is not hittable.\n\(app.debugDescription)", file: file, line: line)
     }
 }

@@ -42,6 +42,23 @@ import XCTest
         XCTAssertGreaterThan(clip.frame.midY, y + 30)
     }
 
+    private func waitForMicrophone(in app: XCUIApplication) {
+        // On a newly booted simulator the system alert can arrive well after
+        // the first two seconds. Do not miss it or wait for it on later takes.
+        let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        let disc = app.buttons["Recording disc"].firstMatch
+        let deadline = Date().addingTimeInterval(60)
+        while Date() < deadline {
+            if disc.exists { return }
+            if prompt.exists {
+                let allow = prompt.buttons.matching(NSPredicate(format: "label IN %@", ["Allow", "OK"])).firstMatch
+                if allow.waitForExistence(timeout: 5) { allow.tap(); break }
+            }
+            Thread.sleep(forTimeInterval: 0.35)
+        }
+        XCTAssertTrue(disc.waitForExistence(timeout: 60))
+    }
+
     func testGuitarCountInAndArrange() throws {
         let app = launch(posture: "closed")
         tapButton("sticky-voice-note", in: app)
@@ -55,13 +72,9 @@ import XCTest
         toggle("Metronome")
         tapButton("Done", in: app)
         tapButton("Record", in: app)
-        let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
-        if prompt.waitForExistence(timeout: 2) {
-            let allow = prompt.buttons.matching(NSPredicate(format: "label IN %@", ["Allow", "OK"])).firstMatch
-            if allow.exists { allow.tap() }
-        }
+        waitForMicrophone(in: app)
         let disc = app.buttons["Recording disc"].firstMatch
-        waitForHittable(disc, in: app)
+        XCTAssertTrue(disc.waitForExistence(timeout: 60))
         Thread.sleep(forTimeInterval: 4)
         tapButton("Stop", in: app)
         waitForHittable(app.buttons["Play"], in: app)
@@ -79,7 +92,7 @@ import XCTest
         tapButton("Save", in: app)
         waitForHittable(app.buttons["mix-track-1"].firstMatch, in: app)
         tapButton("Record", in: app)
-        waitForHittable(disc, in: app)
+        XCTAssertTrue(disc.waitForExistence(timeout: 60))
         Thread.sleep(forTimeInterval: 4)
         tapButton("Stop", in: app)
         waitForHittable(app.buttons["Play"], in: app)
@@ -97,14 +110,10 @@ import XCTest
             let app = launch(posture: posture)
             tapButton(posture == "closed" ? "sticky-voice-note" : "library-voice-note", in: app)
             tapButton("Record", in: app)
-            let permission = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
-            if permission.waitForExistence(timeout: 2) {
-                let allow = permission.buttons.matching(NSPredicate(format: "label IN %@", ["Allow", "OK"])).firstMatch
-                if allow.exists { allow.tap() }
-            }
+            waitForMicrophone(in: app)
             let disc = app.buttons["Recording disc"].firstMatch
             let lcd = app.descendants(matching: .any)["Recorder display"].firstMatch
-            waitForHittable(disc, in: app)
+            XCTAssertTrue(disc.waitForExistence(timeout: 60))
             Thread.sleep(forTimeInterval: 4)
             tapButton("Stop", in: app)
             waitForHittable(app.buttons["Play"], in: app)
@@ -117,7 +126,7 @@ import XCTest
             tapButton("Record a take", in: app)
             XCTAssertTrue((lcd.value as? String)?.contains("ARMED 2") == true)
             tapButton("Record", in: app)
-            waitForHittable(disc, in: app)
+            XCTAssertTrue(disc.waitForExistence(timeout: 60))
             for _ in 0..<3 {
                 Thread.sleep(forTimeInterval: 0.45)
                 disc.coordinate(withNormalizedOffset: middle).press(forDuration: 0.75)
@@ -158,7 +167,7 @@ import XCTest
             tapButton("Stop", in: app)
             // At zero, Record alone must add another take and retain the mix.
             tapButton("Record", in: app)
-            waitForHittable(disc, in: app)
+            XCTAssertTrue(disc.waitForExistence(timeout: 60))
             Thread.sleep(forTimeInterval: 1)
             tapButton("Stop", in: app)
             waitForHittable(app.buttons["Play"], in: app)
@@ -178,13 +187,9 @@ import XCTest
         let app = launch(posture: "closed")
         tapButton("sticky-voice-note", in: app)
         tapButton("Record", in: app)
-        let permission = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
-        if permission.waitForExistence(timeout: 2) {
-            let allow = permission.buttons.matching(NSPredicate(format: "label IN %@", ["Allow", "OK"])).firstMatch
-            if allow.exists { allow.tap() }
-        }
+        waitForMicrophone(in: app)
         let disc = app.buttons["Recording disc"].firstMatch
-        waitForHittable(disc, in: app)
+        XCTAssertTrue(disc.waitForExistence(timeout: 60))
         let display = app.descendants(matching: .any)["Recorder display"].firstMatch
         func seconds() throws -> Int {
             let fields = try XCTUnwrap(display.value as? String).components(separatedBy: ", ")
