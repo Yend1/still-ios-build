@@ -1,4 +1,23 @@
 import SwiftUI
+import UniformTypeIdentifiers
+
+private struct DeckDelivery: Identifiable {
+    let url: URL
+    let temporary: Bool
+    var id: URL { url }
+}
+
+private struct DeckShare: UIViewControllerRepresentable {
+    let delivery: DeckDelivery
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let controller = UIActivityViewController(activityItems: [delivery.url], applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, _, _, _ in
+            if delivery.temporary { try? FileManager.default.removeItem(at: delivery.url) }
+        }
+        return controller
+    }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
 
 struct DeckBrowser: View {
     @ObservedObject var deck: VoiceDeck
@@ -7,6 +26,9 @@ struct DeckBrowser: View {
     @State private var deleting: DeckFile?
     @State private var name = ""
     @State private var search = ""
+    @State private var busy = false
+    @State private var restore = false
+    @State private var delivery: DeckDelivery?
     @AppStorage(VoiceNoteNaming.enabledKey) private var automaticTitles = true
     @AppStorage(DeckSounds.levelKey) private var effectsLevel = DeckSounds.defaultLevel
     @AppStorage(ReelFeel.enabledKey) private var reelHaptics = true
@@ -49,11 +71,36 @@ struct DeckBrowser: View {
                         Text("The microphone may pick up vibration or system sounds. Turn off While recording for a quieter take.")
                     }
                 }
+                Section {
+                    Button("Restore a mix", systemImage: "square.and.arrow.down") { restore = true }
+                } footer: {
+                    Text("Tap the recorder display to mix. Use Back up tracks in a recording’s menu to save an editable .stillmix file. Restoring creates a new recording.")
+                }
                 Section("Recordings") { rows(matches) }
             }
+            .disabled(busy)
+            .overlay { if busy { ProgressView("Preparing audio…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)) } }
             .navigationTitle("Recordings").navigationBarTitleDisplayMode(.inline)
             .searchable(text: $search, prompt: "Search recordings")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(busy) } }
+            .interactiveDismissDisabled(busy)
+            .sheet(item: $delivery) { DeckShare(delivery: $0) }
+            .fileImporter(isPresented: $restore, allowedContentTypes: [.stillMix]) { result in
+                do {
+                    let url = try result.get()
+                    busy = true
+                    Task {
+                        defer { busy = false }
+                        do {
+                            let created = try await Task.detached {
+                                try DeckArchive.restore(url, into: DeckFiles.directory())
+                            }.value
+                            await deck.reload(prefer: created)
+                            dismiss()
+                        } catch { deck.error = error.localizedDescription }
+                    }
+                } catch { deck.error = error.localizedDescription }
+            }
             .alert("Rename file", isPresented: Binding(get: { rename != nil }, set: { if !$0 { rename = nil } }), presenting: rename) { item in
                 TextField("Name", text: $name)
                 Button("Save") { change(item, remove: false) }
@@ -84,7 +131,8 @@ struct DeckBrowser: View {
                         .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 Menu {
-                    ShareLink(item: file.url)
+                    Button("Share audio", systemImage: "square.and.arrow.up") { export(file, archive: false) }
+                    Button("Back up tracks", systemImage: "externaldrive") { export(file, archive: true) }
                     Button("Rename", systemImage: "pencil") { name = file.name; rename = file }
                     Button("Delete", systemImage: "trash", role: .destructive) { deleting = file }
                 } label: { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44) }
@@ -93,13 +141,27 @@ struct DeckBrowser: View {
         }
     }
 
+    private func export(_ file: DeckFile, archive: Bool) {
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let url = try await Task.detached {
+                    if archive { return try DeckArchive.write(file.url, title: file.name) }
+                    return try await DeckMix.snapshot(file.url)
+                }.value
+                delivery = DeckDelivery(url: url, temporary: url != file.url)
+            } catch { deck.error = error.localizedDescription }
+        }
+    }
+
     private func change(_ item: DeckFile, remove: Bool) {
         do {
             var next: URL?
-            if remove { try FileManager.default.removeItem(at: item.url) }
+            if remove { try DeckMix.remove(item.url) }
             else {
                 let target = try DeckFiles.destination(in: item.url.deletingLastPathComponent(), name: name, ext: item.url.pathExtension)
-                if target != item.url { try FileManager.default.moveItem(at: item.url, to: target) }
+                if target != item.url { try DeckMix.move(item.url, to: target) }
                 next = target
             }
             VoiceNoteNaming.shared.forget(item.url)

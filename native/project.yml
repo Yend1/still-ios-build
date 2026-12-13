@@ -8,8 +8,8 @@ settings:
     SWIFT_VERSION: '5.0'
     TARGETED_DEVICE_FAMILY: '1,2'
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: '0.1.58'
-    CURRENT_PROJECT_VERSION: '58'
+    MARKETING_VERSION: '0.1.59'
+    CURRENT_PROJECT_VERSION: '59'
 targets:
   Still:
     type: application
@@ -39,6 +39,11 @@ targets:
               public.filename-extension: [cbz]
               public.mime-type: [application/vnd.comicbook+zip, application/x-cbz]
         UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.personal.still.mix
+            UTTypeDescription: Still Multitrack Recording
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [stillmix]
           - UTTypeIdentifier: com.personal.still.notebook-backup
             UTTypeDescription: Still Notebook Backup
             UTTypeConformsTo: [public.json]

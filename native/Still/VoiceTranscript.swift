@@ -136,7 +136,9 @@ struct VoiceTranscript: View {
                     if generation == id { issue = "Choose a supported spoken language." }
                     return
                 }
-                let words = try await LocalTranscript.recognize(url: item.url, locale: locale, filter: filterPauses)
+                let source = try await DeckMix.snapshot(item.url)
+                defer { if source != item.url { try? FileManager.default.removeItem(at: source) } }
+                let words = try await LocalTranscript.recognize(url: source, locale: locale, filter: filterPauses)
                 guard !Task.isCancelled, generation == id else { return }
                 if words.isEmpty { issue = "No speech detected. Check the recording and spoken language." }
                 text = words

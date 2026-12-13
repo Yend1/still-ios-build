@@ -374,7 +374,7 @@ enum NotebookToolbarTool: Equatable {
             if let page {
                 PageVoicePicker { clip in
                     panel = nil
-                    prepareAttachment(clip.url, on: page.id, title: clip.title)
+                    prepareAttachment(clip.url, on: page.id, title: clip.name, voice: true)
                 }
             }
         case .transcript:
@@ -930,7 +930,7 @@ enum NotebookToolbarTool: Equatable {
         case .transcript: return "Insert voice note as text"
         }
     }
-    private func prepareAttachment(_ url: URL, on pageID: UUID, title: String? = nil) {
+    private func prepareAttachment(_ url: URL, on pageID: UUID, title: String? = nil, voice: Bool = false) {
         guard page?.id == pageID, !session.readOnly else { return }
         let request = UUID()
         attachmentRequest = request
@@ -940,7 +940,9 @@ enum NotebookToolbarTool: Equatable {
             defer { if attachmentRequest == request { attachmentRequest = nil } }
             do {
                 let draft = try await Task.detached(priority: .userInitiated) {
-                    try PendingPageAttachment.prepare(from: url, for: pageID, title: title)
+                    let source = voice ? try await DeckMix.snapshot(url) : url
+                    defer { if source != url { try? FileManager.default.removeItem(at: source) } }
+                    return try PendingPageAttachment.prepare(from: source, for: pageID, title: title)
                 }.value
                 guard attachmentRequest == request, page?.id == pageID, !session.readOnly else { return }
                 session.pendingAttachment = draft

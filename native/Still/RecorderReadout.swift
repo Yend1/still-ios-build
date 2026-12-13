@@ -5,8 +5,10 @@ struct RecorderReadout: View {
     let status: String
     let seconds: Double
     let number: Int
+    var mixLabel: String? = nil
     @Environment(\.displayScale) private var scale
     private static let glyphs: [Character: [UInt8]] = [
+        "T":[31,4,4,4,4,4,4], "K":[17,18,20,24,20,18,17], "X":[17,17,10,4,10,17,17],
         "A":[14,17,17,31,17,17,17], "C":[14,17,16,16,16,17,14], "D":[30,17,17,17,17,17,30],
         "E":[31,16,16,30,16,16,31], "G":[14,17,16,23,17,17,15], "I":[14,4,4,4,4,4,14],
         "L":[16,16,16,16,16,16,31], "M":[17,27,21,21,17,17,17], "N":[17,25,25,21,19,19,17],
@@ -39,8 +41,12 @@ struct RecorderReadout: View {
                 context.fill(path, with: .color(color), style: FillStyle(antialiased: false))
             }
             let margin = w * 0.085
-            let top = pitch(min((w - margin * 2) / CGFloat(status.count * 6 - 1), h * 0.39 / 7))
+            let top = pitch(min((w - margin * 2) / CGFloat(status.count * 6 - 1), h * (mixLabel == nil ? 0.39 : 0.25) / 7))
             draw(status, x: margin, y: h * 0.12, step: top, color: phosphor)
+            if let mixLabel {
+                let step = pitch(min((w - margin * 2) / CGFloat(mixLabel.count * 6 - 1), h * 0.19 / 7))
+                draw(mixLabel, x: margin, y: h * 0.415, step: step, color: .orange)
+            }
             let small = pitch(min(h * 0.22 / 7, (w - margin * 2) / CGFloat((time.count + count.count + 2) * 6)))
             let y = h * 0.69
             draw(time, x: margin, y: y, step: small, color: phosphor)
@@ -52,6 +58,6 @@ struct RecorderReadout: View {
         .background(Color(white: 0.035), in: RoundedRectangle(cornerRadius: 9))
         .shadow(color: .black.opacity(0.6), radius: 1, y: -1).shadow(color: .white, radius: 1, y: 1)
         .accessibilityElement(children: .ignore).accessibilityLabel("Recorder display")
-        .accessibilityValue("\(status), \(time), recording \(number)")
+        .accessibilityValue("\(status), \(time), recording \(number)" + (mixLabel.map { ", " + $0 } ?? ""))
     }
 }

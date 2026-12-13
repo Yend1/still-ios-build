@@ -76,7 +76,7 @@ enum DeckMotion {
     }
 }
 
-@MainActor final class VoiceDeck: NSObject, ObservableObject, AVAudioRecorderDelegate, AVAudioPlayerDelegate {
+@MainActor final class VoiceDeck: NSObject, ObservableObject, AVAudioRecorderDelegate {
     enum Mode: String { case ready, recording, held, playing, paused }
     @Published private(set) var mode: Mode = .ready
     @Published private(set) var files: [DeckFile] = []
@@ -90,7 +90,74 @@ enum DeckMotion {
     @Published private(set) var scan: DeckScan?
     private var effects: DeckSounds?
     private var recorder: AVAudioRecorder?
-    private var player: AVAudioPlayer?
+    private var player: DeckTransport?
+    @Published private(set) var mix = DeckMix()
+    @Published var trackIndex = 0
+    @Published var mixing = false
+    @Published private(set) var armed = false
+    private var takeStart: Double?
+    private var dirty = false
+    var track: DeckTrack { mix.tracks[trackIndex] }
+
+    func arm() {
+        guard canPlay, mix.tracks.count < DeckMix.limit else { return }
+        if mode == .playing { play() }
+        mixing = false
+        armed = true
+        mode = .paused
+    }
+
+    func disarm() { armed = false }
+
+    func editTrack(_ change: (inout DeckTrack) -> Void, commit: Bool = true) {
+        guard canPlay, selected != nil else { return }
+        var next = mix
+        change(&next.tracks[trackIndex])
+        next.tracks[trackIndex].level = min(100, max(0, next.tracks[trackIndex].level))
+        mix = next
+        player?.balance(mix, volume: volume)
+        dirty = true
+        if commit { flushMix() }
+    }
+
+    func flushMix() {
+        guard dirty, let selected else { return }
+        do { try mix.save(selected); dirty = false }
+        catch {
+            self.error = "Couldn’t save the balance. " + error.localizedDescription
+            if let saved = try? DeckMix.read(selected), saved.tracks.count == mix.tracks.count {
+                mix = saved
+                player?.balance(saved, volume: volume)
+                dirty = false
+            }
+        }
+    }
+
+    func removeTrack() {
+        guard canPlay, let selected, trackIndex > 0 else { return }
+        let url = mix.source(trackIndex, selected)
+        var next = mix
+        next.tracks.remove(at: trackIndex)
+        do {
+            let updated = try DeckTransport(next, selected)
+            try next.save(selected)
+            dirty = false
+            stop()
+            trackIndex = 0
+            mix = next
+            player = updated
+            duration = updated.duration
+            updated.balance(mix, volume: volume)
+            try FileManager.default.removeItem(at: url)
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func interruptTake() {
+        guard recording || waiting else { return }
+        let active = recording
+        stop()
+        if active && error == nil { error = "Recording interrupted. Check the saved take in Recordings." }
+    }
     private var timer: Timer?
     private var ownsSession = false
     private var restoreOutput: Task<Void, Never>?
@@ -111,6 +178,7 @@ enum DeckMotion {
     }
 
     func closeControls() {
+        flushMix()
         restoreOutput?.cancel()
         effects?.close()
         effects = nil
@@ -130,8 +198,8 @@ enum DeckMotion {
         guard canPlay, let player, duration > 0 else { return false }
         let playing = mode == .playing
         if playing {
+            elapsed = player.position
             player.pause()
-            elapsed = player.currentTime
         }
         let start = ProcessInfo.processInfo.systemUptime
         scan = DeckScan(direction: direction, origin: elapsed, started: start, resume: playing)
@@ -142,10 +210,9 @@ enum DeckMotion {
     }
 
     func finishScan(released: Bool = true) {
-        guard let scan, let player else { return }
+        guard let scan, player != nil else { return }
         updateScan(scan, released: released)
         endScan()
-        player.currentTime = elapsed
         sound(.release)
         if scan.resume && elapsed < duration { play() }
     }
@@ -181,6 +248,10 @@ enum DeckMotion {
         guard !recording, !waiting else { return }
         stop()
         waveform?.cancel()
+        trackIndex = 0
+        mixing = false
+        dirty = false
+        mix = DeckMix()
         selected = file?.url
         player = nil
         levels = []
@@ -188,11 +259,11 @@ enum DeckMotion {
         duration = 0
         guard let url = selected else { return }
         do {
-            let audio = try AVAudioPlayer(contentsOf: url)
-            audio.volume = Float(volume) / 10
-            audio.delegate = self
-            player = audio
-            duration = audio.duration
+            mix = try DeckMix.read(url)
+            let transport = try DeckTransport(mix, url)
+            transport.balance(mix, volume: volume)
+            player = transport
+            duration = transport.duration
             waveform = Task {
                 let task = Task.detached(priority: .utility) { Self.samples(url) }
                 let points = await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
@@ -219,15 +290,17 @@ enum DeckMotion {
 
     func setLevel(_ value: Int) {
         volume = min(10, max(0, value))
-        player?.volume = Float(volume) / 10
+        player?.balance(mix, volume: volume)
         UserDefaults.standard.set(volume, forKey: "voice.playbackLevel")
     }
 
     func scrub(to time: Double) {
-        guard canPlay, let player else { return }
+        guard canPlay, let player, time.isFinite else { return }
         elapsed = min(duration, max(0, time))
-        player.currentTime = elapsed
-        if mode == .ready { mode = .paused }
+        if mode == .playing {
+            do { try player.start(at: elapsed) }
+            catch { stop(); self.error = error.localizedDescription }
+        } else if mode == .ready { mode = .paused }
     }
 
     private func startClock() {
@@ -244,11 +317,14 @@ enum DeckMotion {
             updateScan(scan)
         } else if let recorder {
             guard mode == .recording else { return }
-            elapsed = recorder.currentTime
+            elapsed = (takeStart ?? 0) + recorder.currentTime
             recorder.updateMeters()
             levels.append(CGFloat(max(0, min(1, (recorder.averagePower(forChannel: 0) + 55) / 55))))
             if levels.count > 96 { levels.removeFirst() }
-        } else if let player { elapsed = player.currentTime }
+        } else if let player, mode == .playing {
+            elapsed = player.position
+            if elapsed >= duration { stop(); sound(.release) }
+        }
     }
 
     private func activatePlayback() throws {
@@ -282,7 +358,9 @@ enum DeckMotion {
 
     func record(haptics: Bool) {
         guard !waiting, !recording, scan == nil else { return }
+        let point = armed ? elapsed : nil
         stop()
+        mixing = false
         waiting = true
         let token = UUID()
         request = token
@@ -301,7 +379,7 @@ enum DeckMotion {
                 waiting = false
                 let format = DateFormatter()
                 format.dateFormat = "yyyy-MM-dd HH.mm.ss"
-                let stem = "Voice " + format.string(from: Date())
+                let stem = (point == nil ? "Voice " : "Recovered take ") + format.string(from: Date())
                 let folder = try DeckFiles.directory()
                 var url = folder.appendingPathComponent(stem + ".m4a")
                 if FileManager.default.fileExists(atPath: url.path) {
@@ -311,7 +389,7 @@ enum DeckMotion {
                     AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100.0,
                     AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 96000
                 ])
-                try startCapture(mic)
+                try startCapture(mic, offset: point)
             } catch {
                 guard token == request else { return }
                 waiting = false
@@ -322,16 +400,24 @@ enum DeckMotion {
         }
     }
 
-    func startCapture(_ mic: AVAudioRecorder) throws {
+    func startCapture(_ mic: AVAudioRecorder, offset: Double? = nil) throws {
         mic.isMeteringEnabled = true
         mic.delegate = self
-        guard mic.record() else { throw CocoaError(.fileWriteUnknown) }
+        if let offset {
+            guard let player, selected != nil, mic.prepareToRecord() else { throw MixError.schedule }
+            try player.start(at: offset, microphone: mic)
+        } else {
+            guard mic.record() else { throw CocoaError(.fileWriteUnknown) }
+            player = nil
+            selected = nil
+            trackIndex = 0
+            mix = DeckMix()
+            duration = 0
+        }
+        takeStart = offset
         waveform?.cancel()
         recorder = mic
-        player = nil
-        selected = nil
-        elapsed = 0
-        duration = 0
+        elapsed = offset ?? 0
         levels = []
         mode = .recording
         startClock()
@@ -339,8 +425,9 @@ enum DeckMotion {
 
     @discardableResult func holdReel() -> UUID? {
         guard mode == .recording, let recorder else { return nil }
-        elapsed = recorder.currentTime
         recorder.pause()
+        player?.pause()
+        elapsed = (takeStart ?? 0) + recorder.currentTime
         timer?.invalidate()
         timer = nil
         let contact = UUID()
@@ -353,9 +440,12 @@ enum DeckMotion {
         guard mode == .held, reelContact == contact, let recorder else { return }
         reelContact = nil
         if cancelled { stop(); return }
-        guard recorder.record() else {
+        do {
+            if let player, takeStart != nil { try player.start(at: elapsed, microphone: recorder) }
+            else if !recorder.record() { throw MixError.schedule }
+        } catch {
             stop()
-            error = "Recording couldn’t resume. Check the saved take in Recordings."
+            self.error = "Recording couldn’t resume. Check the saved take in Recordings."
             return
         }
         mode = .recording
@@ -370,6 +460,7 @@ enum DeckMotion {
     func play() {
         guard canPlay, let player else { return }
         if mode == .playing {
+            elapsed = player.position
             player.pause()
             mode = .paused
             deactivate()
@@ -377,8 +468,9 @@ enum DeckMotion {
         }
         do {
             try activatePlayback()
-            if elapsed >= duration { scrub(to: 0) }
-            guard player.play() else { throw CocoaError(.fileReadUnknown) }
+            armed = false
+            if elapsed >= duration { elapsed = 0 }
+            try player.start(at: elapsed)
             mode = .playing
             startClock()
         } catch { deactivate(); self.error = error.localizedDescription }
@@ -393,6 +485,8 @@ enum DeckMotion {
     }
 
     func stop() {
+        flushMix()
+        armed = false
         if scan != nil { endScan() }
         let wasWaiting = waiting
         reelContact = nil
@@ -401,24 +495,27 @@ enum DeckMotion {
         let clip = recorder
         recorder = nil
         clip?.stop()
-        player?.stop()
-        player?.currentTime = 0
+        player?.pause()
+        let point = takeStart
+        takeStart = nil
         mode = .ready
         elapsed = 0
         deactivate()
         if wasWaiting { effects?.prepare() }
         if let url = clip?.url {
-            VoiceNoteNaming.shared.enqueue(url)
-            Task { await reload(prefer: url) }
-        }
-    }
-
-    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor in
-            guard self.player === player, self.mode == .playing, !player.isPlaying else { return }
-            self.stop()
-            self.sound(.release)
-            if !flag { self.error = "Playback stopped unexpectedly." }
+            if let point, let selected {
+                do {
+                    let updated = try mix.appending(url, at: point, to: selected)
+                    select(files.first(where: { $0.url == selected }) ?? DeckFile(url: selected, date: Date()))
+                    if player != nil { trackIndex = updated.tracks.count - 1 }
+                } catch {
+                    self.error = "Earlier tracks are unchanged. Check \(url.lastPathComponent) in Recordings. " + error.localizedDescription
+                    Task { await reload(prefer: selected) }
+                }
+            } else {
+                VoiceNoteNaming.shared.enqueue(url)
+                Task { await reload(prefer: url) }
+            }
         }
     }
 

@@ -53,7 +53,9 @@ struct VoiceNotes: View {
                     .ignoresSafeArea()
                 Image("StickyPaperGrain").resizable(resizingMode: .tile).opacity(0.145).blendMode(.multiply)
                     .ignoresSafeArea().allowsHitTesting(false)
-                if closed && w <= h {
+                if deck.mixing {
+                    mixLayout(width: w, height: h)
+                } else if closed && w <= h {
                     logo.frame(width: w * 0.31, height: 44).position(x: w * 0.178, y: h * 0.083)
                     filesButton.position(x: w * 0.387, y: h * 0.083)
                     display.frame(width: w * 0.35, height: h * 0.103).position(x: w * 0.651, y: h * 0.083)
@@ -121,8 +123,15 @@ struct VoiceNotes: View {
                 Task { await deck.reload() }
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { note in
+            if (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+                if deck.recording || deck.waiting { deck.interruptTake() }
+                else if deck.mode == .playing { deck.play() }
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { note in
             if (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue {
+                deck.interruptTake()
                 deck.closeControls()
             } else if phase == .active {
                 deck.prepareControls(level: effectsLevel)
@@ -164,8 +173,43 @@ struct VoiceNotes: View {
 
     private var display: some View {
         let label = deck.waiting ? "MIC" : (deck.mode == .held ? "PAUSED" : deck.recording ? "REC" : deck.mode.rawValue.uppercased())
-        return RecorderReadout(status: deck.scan?.direction.rawValue ?? label,
-                       seconds: deck.mode == .ready ? deck.duration : deck.elapsed, number: number)
+        let title = deck.armed ? "ARMED \(deck.mix.tracks.count + 1)" : deck.scan?.direction.rawValue ?? label
+        let badge = deck.mixing ? String(format: "TRK %02d  %d", deck.trackIndex + 1, deck.track.level)
+            : deck.armed ? "CANCEL" : "MIX \(deck.mix.tracks.count) TRK"
+        return RecorderReadout(status: title,
+                       seconds: deck.mode == .ready ? deck.duration : deck.elapsed, number: number,
+                       mixLabel: deck.canPlay ? badge : nil)
+            .contentShape(Rectangle())
+            .onTapGesture { toggleMix() }
+            .accessibilityAddTraits(deck.canPlay ? .isButton : [])
+            .accessibilityHint(deck.armed ? "Cancel overdub" : deck.mixing ? "Close Mix" : "Open Mix")
+            .accessibilityAction { toggleMix() }
+    }
+
+    private func toggleMix() {
+        guard deck.canPlay, !dragging else { return }
+        if deck.armed { deck.disarm() }
+        else { deck.mixing.toggle() }
+        feedback.tick()
+    }
+
+    @ViewBuilder private func mixLayout(width w: CGFloat, height h: CGFloat) -> some View {
+        let wide = w > h
+        let keyHeight = min(110, max(66, h * 0.16))
+        let panelWidth = wide ? w * 0.45 : w - 32
+        let dial = min(wide ? w * 0.44 : w * 0.77, h * (wide ? 0.68 : 0.405))
+        let x = wide ? w * 0.736 : w * 0.5
+        let top = min(84, max(55, h * 0.12))
+        display.frame(width: panelWidth * 0.64, height: top).position(x: x - panelWidth * 0.16, y: top * 0.62)
+        Button("Done") { toggleMix() }.font(.headline)
+            .frame(width: panelWidth * 0.32, height: 48).position(x: x + panelWidth * 0.34, y: top * 0.62)
+        playbackReel(dial).position(x: wide ? w * 0.257 : w / 2, y: wide ? (h - keyHeight) / 2 : top * 1.29 + dial / 2)
+        let panelTop = top * 1.32 + (wide ? 0 : dial + 6)
+        let panelHeight = max(102, h - keyHeight - panelTop - 9)
+        DeckMixer(deck: deck).frame(width: panelWidth, height: panelHeight)
+            .position(x: x, y: panelTop + panelHeight / 2)
+        knob(keyHeight * 0.78).position(x: w * 0.13, y: h - keyHeight * 0.53)
+        keys.frame(width: w * 0.74, height: keyHeight).position(x: w * 0.63, y: h - keyHeight / 2)
     }
 
     private var wave: some View {
@@ -213,7 +257,7 @@ struct VoiceNotes: View {
     }
 
     private func playbackReel(_ d: CGFloat) -> some View {
-        DeckReel(angle: reduced ? 0 : deck.elapsed * 60, number: number)
+        DeckReel(angle: reduced ? 0 : deck.mixing ? Double(deck.track.level) * 3 : deck.elapsed * 60, number: number)
             .frame(width: d, height: d).contentShape(Circle())
             .gesture(DragGesture(minimumDistance: 0).updating($handlingReel) { _, held, _ in
                 held = true
@@ -221,17 +265,27 @@ struct VoiceNotes: View {
                 guard deck.canPlay, deck.duration > 0 else { return }
                 if !dragging {
                     dragging = true
-                    resumeAfterDrag = deck.mode == .playing
+                    resumeAfterDrag = !deck.mixing && deck.mode == .playing
                     if resumeAfterDrag {
                         deck.play()
                         deck.sound(.brake)
                     }
-                    position = deck.elapsed
+                    position = deck.mixing ? Double(deck.track.level) : deck.elapsed
                 }
                 let x = v.location.x - d/2, y = v.location.y - d/2
                 guard hypot(x, y) > d * 0.08 else { reelAngle = nil; return }
                 let angle = atan2(Double(y), Double(x))
                 if let reelAngle {
+                    if deck.mixing {
+                        position = min(100, max(0, position + DeckMotion.delta(reelAngle, angle) * 60 / .pi))
+                        let level = Int(position.rounded())
+                        if deck.track.level != level {
+                            deck.editTrack({ $0.level = level }, commit: false)
+                            if reelHaptics { feedback.tick(end: level == 0 || level == 100) }
+                        }
+                        self.reelAngle = angle
+                        return
+                    }
                     let next = min(deck.duration, max(0, position + DeckMotion.delta(reelAngle, angle) * 3 / .pi))
                     if reelHaptics && Int(next * 6) != Int(position * 6) { feedback.tick(reel: true) }
                     position = next
@@ -241,13 +295,17 @@ struct VoiceNotes: View {
             }.onEnded { _ in releasePlaybackReel() })
             .onChange(of: handlingReel) { _, held in if !held { releasePlaybackReel() } }
             .onDisappear { releasePlaybackReel() }
-            .accessibilityElement(children: .ignore).accessibilityLabel("Seek recording")
-            .accessibilityValue(DeckMotion.time(deck.elapsed))
-            .accessibilityAdjustableAction { deck.scrub(to: deck.elapsed + ($0 == .increment ? 5 : -5)) }
+            .accessibilityElement(children: .ignore).accessibilityLabel(deck.mixing ? "Track level" : "Seek recording")
+            .accessibilityValue(deck.mixing ? String(deck.track.level) : DeckMotion.time(deck.elapsed))
+            .accessibilityAdjustableAction { direction in
+                if deck.mixing { deck.editTrack { $0.level += direction == .increment ? 1 : -1 } }
+                else { deck.scrub(to: deck.elapsed + (direction == .increment ? 5 : -5)) }
+            }
     }
 
     private func releasePlaybackReel() {
         guard dragging else { return }
+        deck.flushMix()
         dragging = false
         reelAngle = nil
         if resumeAfterDrag && deck.mode == .paused && deck.elapsed < deck.duration {
@@ -259,7 +317,7 @@ struct VoiceNotes: View {
 
     private var keys: some View {
         HStack(spacing: 3) {
-            key("Record", "circle.fill", deck.recording, !deck.recording && !deck.waiting && deck.scan == nil && !dragging, .record) {
+            key("Record", "circle.fill", deck.recording, !deck.mixing && !deck.recording && !deck.waiting && deck.scan == nil && !dragging, .record) {
                 deck.record(haptics: allowRecordingFeedback)
             }
             key(deck.mode == .playing ? "Pause" : "Play", deck.mode == .playing ? "pause.fill" : "play.fill", deck.mode == .playing || deck.scan?.resume == true || resumeAfterDrag, deck.canPlay && !dragging, deck.mode == .playing ? .pause : .play, deck.play)
