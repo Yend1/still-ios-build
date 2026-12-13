@@ -62,39 +62,8 @@ import XCTest
             let middle = CGVector(dx: 0.5, dy: 0.5)
             app.descendants(matching: .any)["Fast forward"].firstMatch.coordinate(withNormalizedOffset: middle).press(forDuration: 0.08)
             lcd.tap()
-            let finish = app.buttons["mix-guide-finish"].firstMatch
-            let demo = app.buttons["mix-guide-play"].firstMatch
-            let movie = app.buttons["mix-demo-play"].firstMatch
-            if movie.waitForExistence(timeout: 3) {
-                if posture == "closed" {
-                    tapButton("mix-guide-back", in: app)
-                    lcd.tap()
-                }
-                waitForHittable(movie, in: app)
-                movie.tap()
-                Thread.sleep(forTimeInterval: 3.4)
-                let screen = XCTAttachment(screenshot: app.screenshot())
-                screen.name = "Mix guided performance"
-                screen.lifetime = .keepAlways
-                add(screen)
-                tapButton("mix-demo-try", in: app)
-                waitForHittable(demo, in: app)
-                demo.tap()
-                XCTAssertEqual(demo.label, "Stop example")
-                tapButton("Mute", in: app)
-                tapButton("Solo", in: app)
-                let example = XCTAttachment(screenshot: app.screenshot())
-                example.name = "Interactive guide"
-                example.lifetime = .keepAlways
-                add(example)
-                for _ in 0..<9 {
-                    if finish.exists && finish.isHittable { break }
-                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.82))
-                        .press(forDuration: 0.04, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.23)))
-                }
-                waitForHittable(finish, in: app)
-                finish.tap()
-            }
+            // First tap opens the actual mixer without a tutorial or a practice session.
+            waitForHittable(app.buttons["mix-track-1"].firstMatch, in: app)
             tapButton("Add track", in: app)
             XCTAssertTrue((lcd.value as? String)?.contains("ARMED 2") == true)
             tapButton("Record", in: app)

@@ -13,8 +13,6 @@ struct VoiceNotes: View {
     @State private var posture: NotebookFoldIntent.Status?
     @State private var browsing = false
     @State private var launched = false
-    @State private var showingLesson = false
-    @AppStorage("voice.mixGuideCompleted.v1") private var learnedMix = false
     @AppStorage(DeckSounds.levelKey) private var effectsLevel = DeckSounds.defaultLevel
     @AppStorage(ReelFeel.enabledKey) private var reelHaptics = true
     @AppStorage(ReelFeel.captureKey) private var recordingHaptics = true
@@ -141,20 +139,6 @@ struct VoiceNotes: View {
         }
         .onDisappear { feedback.spin(.still); feedback.suspend(); deck.closeControls() }
         .sheet(isPresented: $browsing) { DeckBrowser(deck: deck) }
-        .sheet(isPresented: $showingLesson) {
-            NavigationStack {
-                DeckGuide {
-                    learnedMix = true
-                    showingLesson = false
-                    if deck.canPlay { deck.mixing = true }
-                }
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Back") { showingLesson = false }.accessibilityIdentifier("mix-guide-back")
-                    }
-                }
-            }.interactiveDismissDisabled()
-        }
         .alert("Voice notes", isPresented: alerting) { Button("OK") {} } message: { Text(deck.error ?? "") }
     }
 
@@ -210,10 +194,7 @@ struct VoiceNotes: View {
     private func toggleMix() {
         guard deck.canPlay, !dragging else { return }
         if deck.armed { deck.disarm() }
-        else if !deck.mixing && !learnedMix {
-            if deck.mode == .playing { deck.play() }
-            showingLesson = true
-        } else { deck.mixing.toggle() }
+        else { deck.mixing.toggle() }
         feedback.tick()
     }
 

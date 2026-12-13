@@ -8,8 +8,8 @@ settings:
     SWIFT_VERSION: '5.0'
     TARGETED_DEVICE_FAMILY: '1,2'
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: '0.1.59'
-    CURRENT_PROJECT_VERSION: '59'
+    MARKETING_VERSION: '0.1.60'
+    CURRENT_PROJECT_VERSION: '60'
 targets:
   Still:
     type: application
@@ -56,9 +56,7 @@ targets:
               public.filename-extension: [stillbook]
     sources:
       - path: Still
-        excludes: [Reader, MorningLight.stillmix]
-      - path: Still/MorningLight.stillmix
-        buildPhase: resources
+        excludes: [Reader]
       - path: Still/Reader
         buildPhase: resources
     settings:

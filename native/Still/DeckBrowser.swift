@@ -40,9 +40,6 @@ struct DeckBrowser: View {
     var body: some View {
         NavigationStack {
             List {
-                NavigationLink { DeckGuide() } label: {
-                    Label("A little guide to Mix", systemImage: "book.pages")
-                }
                 if #available(iOS 26, *) {
                     Toggle("Automatically name voice notes", isOn: $automaticTitles)
                         .onChange(of: automaticTitles) { _, enabled in
