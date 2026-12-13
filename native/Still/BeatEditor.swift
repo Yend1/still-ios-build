@@ -27,27 +27,28 @@ struct BeatEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    Picker("Track", selection: $index) {
+                    Picker("Part", selection: $index) {
                         ForEach(draft.tracks.indices, id: \.self) { i in
                             Text("\(i + 1)   \(draft.tracks[i].name)").tag(i)
                         }
                     }
                     Stepper("\(draft.tempo) BPM", value: Binding(get: { draft.tempo }, set: { draft.bpm = $0 }), in: 40...240)
-                    Toggle("16-step beat", isOn: Binding(get: { enabled }, set: { on in
+                    Toggle("Make a beat", isOn: Binding(get: { enabled }, set: { on in
                         draft.tracks[index].steps = on ? 0x1111 : nil
                     }))
                     if enabled { grid }
                     Stepper("\(enabled ? "Bars" : "Plays")   × \(part.cycles)",
                             value: Binding(get: { part.cycles }, set: { draft.tracks[index].plays = $0 }), in: 1...64)
                 } footer: {
-                    Text(enabled ? "One bar of 4/4. Each lit step restarts this sound from the beginning. Other tracks keep playing." : "Repeat the whole file, or turn on the beat grid for short sounds. Your original stays intact.")
+                    Text(enabled ? "Each row is one beat. Tap a square to play your sound there. Orange squares are on." : "Increase Plays to repeat the whole part. For a short sound like a drum, try Make a beat.")
                 }
-                Section("Start in the song") {
+                Section {
+                    DisclosureGroup("Move this part") {
                     HStack {
                         Text(String(format: "%.3f s", part.start)).monospacedDigit().font(.headline)
                         Spacer()
-                        Button("Zero") { shift(to: 0) }
-                        Button("Playhead") { shift(to: deck.elapsed) }
+                        Button("Start") { shift(to: 0) }
+                        Button("Current time") { shift(to: deck.elapsed) }
                     }.buttonStyle(.bordered)
                     HStack {
                         Button("− Beat") { shift(to: part.start - beat) }
@@ -58,9 +59,10 @@ struct BeatEditor: View {
                     Stepper("Nudge 10 ms", onIncrement: { shift(to: part.start + 0.01) },
                             onDecrement: { shift(to: part.start - 0.01) })
                     Button("Snap to nearest beat") { shift(to: (part.start / beat).rounded() * beat) }
+                    }
                 }
             }
-            .navigationTitle("Arrange").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Beat & timing").navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge: .bottom) {
                 Button { if playing { stop() } else { listen() } } label: {
                     Label(playing ? "Stop preview" : "Preview mix", systemImage: playing ? "stop.fill" : "play.fill")
@@ -104,7 +106,7 @@ struct BeatEditor: View {
             }
             HStack {
                 Button("Beats") { draft.tracks[index].steps = 0x1111 }
-                Button("Backbeat") { draft.tracks[index].steps = 0x1010 }
+                Button("Beats 2 & 4") { draft.tracks[index].steps = 0x1010 }
                 Button("Eighths") { draft.tracks[index].steps = 0x5555 }
                 Button("Clear") { draft.tracks[index].steps = 0 }
             }.buttonStyle(.borderless).font(.footnote)

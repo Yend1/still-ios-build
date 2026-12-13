@@ -59,9 +59,50 @@ import XCTest
         XCTAssertTrue(disc.waitForExistence(timeout: 60))
     }
 
+    func testSongKeepsPartsWhenRewindingAndChangingViews() throws {
+        let app = launch(posture: "closed")
+        tapButton("sticky-voice-note", in: app)
+        waitForHittable(app.buttons["Open a song"], in: app)
+        waitForHittable(app.buttons["Add audio"], in: app)
+        tapButton("Record", in: app)
+        waitForMicrophone(in: app)
+        Thread.sleep(forTimeInterval: 2)
+        tapButton("Stop and save", in: app)
+        waitForHittable(app.buttons["song-part-1"], in: app)
+        tapButton("Back to start", in: app)
+        tapButton("Record another part", in: app)
+        waitForHittable(app.buttons["Stop and save"], in: app)
+        Thread.sleep(forTimeInterval: 1)
+        let take = XCTAttachment(screenshot: app.screenshot())
+        take.name = "Song recording"
+        take.lifetime = .keepAlways
+        add(take)
+        tapButton("Stop and save", in: app)
+        waitForHittable(app.buttons["song-part-2"], in: app)
+        XCTAssertTrue(app.buttons["song-part-1"].exists)
+        tapButton("Mute part 2", in: app)
+        waitForHittable(app.buttons["Unmute part 2"], in: app)
+        tapButton("song-part-2", in: app)
+        waitForHittable(app.buttons["Beat & timing"], in: app)
+        let proof = XCTAttachment(screenshot: app.screenshot())
+        proof.name = "Song parts"
+        proof.lifetime = .keepAlways
+        add(proof)
+        tapButton("Reel", in: app)
+        let lcd = app.descendants(matching: .any)["Recorder display"].firstMatch
+        waitForHittable(lcd, in: app)
+        XCTAssertTrue((lcd.value as? String)?.contains("MIX 2 TRK") == true)
+        tapButton("Song", in: app)
+        waitForHittable(app.buttons["Unmute part 2"], in: app)
+        tapButton("All songs and new recording", in: app)
+        tapButton("continue-song", in: app)
+        waitForHittable(app.buttons["Unmute part 2"], in: app)
+    }
+
     func testGuitarCountInAndArrange() throws {
         let app = launch(posture: "closed")
         tapButton("sticky-voice-note", in: app)
+        tapButton("Reel", in: app)
         tapButton("Practice", in: app)
         func toggle(_ title: String) {
             let item = app.switches[title].firstMatch
@@ -81,7 +122,7 @@ import XCTest
         let lcd = app.descendants(matching: .any)["Recorder display"].firstMatch
         lcd.tap()
         tapButton("Arrange", in: app)
-        toggle("16-step beat")
+        toggle("Make a beat")
         tapButton("Step 2", in: app)
         XCTAssertEqual(app.buttons["Step 2"].value as? String, "On")
         tapButton("Preview mix", in: app)
@@ -109,6 +150,7 @@ import XCTest
         for posture in ["closed", "flat"] {
             let app = launch(posture: posture)
             tapButton(posture == "closed" ? "sticky-voice-note" : "library-voice-note", in: app)
+            tapButton("Reel", in: app)
             tapButton("Record", in: app)
             waitForMicrophone(in: app)
             let disc = app.buttons["Recording disc"].firstMatch
@@ -177,7 +219,7 @@ import XCTest
             XCTAssertTrue(app.buttons["mix-track-1"].firstMatch.exists)
             XCTAssertTrue(row.exists)
             tapButton("Arrange", in: app)
-            XCTAssertTrue(app.switches["16-step beat"].firstMatch.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.switches["Make a beat"].firstMatch.waitForExistence(timeout: 5))
             tapButton("Cancel", in: app)
             app.terminate()
         }
@@ -186,6 +228,7 @@ import XCTest
     func testHoldingRecordingDiscExcludesHeldTimeFromSavedTake() throws {
         let app = launch(posture: "closed")
         tapButton("sticky-voice-note", in: app)
+        tapButton("Reel", in: app)
         tapButton("Record", in: app)
         waitForMicrophone(in: app)
         let disc = app.buttons["Recording disc"].firstMatch
@@ -312,7 +355,21 @@ import XCTest
             let app = launch(posture: posture)
             let entry = posture == "closed" ? "sticky-voice-note" : "library-voice-note"
             tapButton(entry, in: app)
+            waitForHittable(app.buttons["Add audio"], in: app)
+            let homeProof = XCTAttachment(screenshot: app.screenshot())
+            homeProof.name = "Song home " + posture
+            homeProof.lifetime = .keepAlways
+            add(homeProof)
+            tapButton("Reel", in: app)
             waitForHittable(app.buttons["Record"], in: app)
+            let practice = app.buttons["Practice"].firstMatch
+            let display = app.descendants(matching: .any)["Recorder display"].firstMatch
+            XCTAssertFalse(practice.frame.intersects(display.frame))
+            if posture == "closed", app.frame.height > app.frame.width {
+                XCTAssertGreaterThanOrEqual(practice.frame.minY, 53)
+                XCTAssertGreaterThanOrEqual(app.buttons["Reel"].frame.minY, 53)
+                XCTAssertGreaterThanOrEqual(app.buttons["Back and save"].frame.minY, 53)
+            }
             XCTAssertTrue(app.buttons["Back and save"].isHittable)
             let knob = app.descendants(matching: .any)["Playback volume"].firstMatch
             XCTAssertTrue(knob.waitForExistence(timeout: 5))

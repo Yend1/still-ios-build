@@ -35,15 +35,17 @@ final class LibraryCoverThumbnailTests: XCTestCase {
                 let narrow: CGFloat = closed ? 466 : 660
                 let long: CGFloat = closed ? 678 : 852
                 let size = CGSize(width: wide ? long : narrow, height: wide ? narrow : long)
-                let renderer = ImageRenderer(content: VoiceNotes(initiallyClosed: closed).frame(width: size.width, height: size.height))
+                for reel in [true, false] {
+                let renderer = ImageRenderer(content: VoiceNotes(initiallyClosed: closed, showReel: reel).frame(width: size.width, height: size.height))
                 renderer.scale = 2
                 let image = try XCTUnwrap(renderer.uiImage)
                 let proof = XCTAttachment(image: image)
-                proof.name = "Deck \(closed ? "closed" : "open") \(wide ? "landscape" : "portrait")"
+                proof.name = (reel ? "Deck " : "Song ") + "\(closed ? "closed" : "open") \(wide ? "landscape" : "portrait")"
                 proof.lifetime = .keepAlways
                 add(proof)
                 XCTAssertEqual(image.size.width, size.width, accuracy: 0.1)
                 XCTAssertEqual(image.size.height, size.height, accuracy: 0.1)
+                }
             }
         }
     }

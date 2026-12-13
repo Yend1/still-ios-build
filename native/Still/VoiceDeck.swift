@@ -109,7 +109,7 @@ enum DeckMotion {
     private var soloClick: AVAudioPlayer?
     private var takeStart: Double?
     private var dirty = false
-    private var envelopes: [[CGFloat]] = []
+    private(set) var envelopes: [[CGFloat]] = []
     private func redrawWave() {
         guard envelopes.count == mix.tracks.count else { return }
         var result = [CGFloat](repeating: 0, count: 96)
@@ -207,6 +207,22 @@ enum DeckMotion {
         updated.balance(mix, volume: volume)
         scrub(to: point < duration ? point : 0)
         loadWave(selected)
+    }
+
+    func startSong(_ urls: [URL]) async {
+        guard !urls.isEmpty, !waiting, !recording, !importing else { return }
+        importing = true
+        do {
+            let url = try await Task.detached(priority: .userInitiated) {
+                try DeckMusic.create(urls, in: DeckFiles.directory())
+            }.value
+            importing = false
+            select(DeckFile(url: url, date: Date()))
+            await reload(prefer: url)
+        } catch {
+            importing = false
+            self.error = error.localizedDescription
+        }
     }
 
     func addRecording(_ url: URL, at point: Double) async {

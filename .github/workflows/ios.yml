@@ -1,5 +1,5 @@
 name: Build and test Still
-run-name: Still Build 61
+run-name: Still Build 62
 on:
   workflow_dispatch:
     inputs:
@@ -31,13 +31,13 @@ jobs:
         run: |
           bash scripts/build-ios-device.sh
           mkdir -p dist
-          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-61-unsigned.ipa
+          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-62-unsigned.ipa
           cp native/build/device.*/device-build.json dist/
-          unzip -tq dist/Still-Build-61-unsigned.ipa
-          cd dist && shasum -a 256 Still-Build-61-unsigned.ipa > SHA256SUMS.txt
+          unzip -tq dist/Still-Build-62-unsigned.ipa
+          cd dist && shasum -a 256 Still-Build-62-unsigned.ipa > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Still-Build-61
+          name: Still-Build-62
           path: dist/
           if-no-files-found: error
           retention-days: 3
@@ -90,6 +90,7 @@ jobs:
                      -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testDoubleTapPageNameAndNotebookName
                      -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testGuitarCountInAndArrange
                      -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testOverdubWithThreeHoldsAndMixFromBothDesks
+                     -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testSongKeepsPartsWhenRewindingAndChangingViews
                      -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testVoiceRecorderFromBothDesks
                      -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testPlaceMoveAndPlayVoiceNote
                      -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testHoldingRecordingDiscExcludesHeldTimeFromSavedTake)

@@ -34,6 +34,7 @@ struct GuitarPractice: View {
     @ObservedObject var deck: VoiceDeck
     @Environment(\.dismiss) private var dismiss
     @State private var taps = [Double]()
+    @State private var showLoop = false
     var body: some View {
         NavigationStack {
             Form {
@@ -50,8 +51,8 @@ struct GuitarPractice: View {
                     }
                     Toggle("Count in four beats", isOn: $deck.countIn)
                     Toggle("Metronome", isOn: $deck.metronome)
-                } header: { Text("Timing") } footer: {
-                    Text("Use headphones to keep the click out of the microphone. Tempo sets the click and beat grid. Audio files keep their original speed.")
+                } header: { Text("Keep time") } footer: {
+                    Text("Tap along to set the beat. Use headphones so the microphone only picks up your playing.")
                 }
                 if deck.selected != nil {
                     Section("Practice speed") {
@@ -62,28 +63,30 @@ struct GuitarPractice: View {
                         }.pickerStyle(.segmented)
                         Text("Slow down a tricky passage. Recording and sharing always use full speed.").font(.footnote)
                     }
-                    Section("Practice loop") {
+                    Section {
+                        DisclosureGroup("Repeat a section", isExpanded: $showLoop) {
                         HStack {
-                            Text("A"); Slider(value: $deck.loopA, in: 0...max(0.01, deck.duration))
+                            Text("Start"); Slider(value: $deck.loopA, in: 0...max(0.01, deck.duration))
                             Text(String(format: "%.2fs", deck.loopA)).monospacedDigit()
                         }
-                        Button("Set A at playhead") { deck.loopA = deck.elapsed }
+                        Button("Start here") { deck.loopA = deck.elapsed }
                         HStack {
-                            Text("B"); Slider(value: $deck.loopB, in: 0...max(0.01, deck.duration))
+                            Text("End"); Slider(value: $deck.loopB, in: 0...max(0.01, deck.duration))
                             Text(String(format: "%.2fs", deck.loopB)).monospacedDigit()
                         }
-                        Button("Set B at playhead") { deck.loopB = deck.elapsed }
-                        Toggle("Repeat A–B", isOn: $deck.loopOn).disabled(!deck.validLoop)
-                        if !deck.validLoop { Text("Set B at least half a second after A.").font(.footnote) }
-                        Button("Play from A") {
+                        Button("End here") { deck.loopB = deck.elapsed }
+                        Toggle("Repeat while playing", isOn: $deck.loopOn).disabled(!deck.validLoop && !deck.loopOn)
+                        if !deck.validLoop { Text("Choose at least half a second to repeat.").font(.footnote) }
+                        Button("Play this section") {
                             deck.loopOn = true
                             deck.scrub(to: deck.loopA)
                             dismiss()
                             deck.play()
                         }.disabled(!deck.validLoop)
+                        }
                     }
                 }
-            }.navigationTitle("Practice").navigationBarTitleDisplayMode(.inline)
+            }.onAppear { showLoop = deck.loopOn }.navigationTitle("Practice").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
     }

@@ -14,6 +14,13 @@ struct VoiceNotes: View {
     @State private var browsing = false
     @State private var practice = false
     @State private var launched = false
+    @State private var classic: Bool
+
+    init(initiallyClosed: Bool, haptics: Bool = true, showReel: Bool = false) {
+        self.initiallyClosed = initiallyClosed
+        self.haptics = haptics
+        _classic = State(initialValue: showReel)
+    }
     @AppStorage(DeckSounds.levelKey) private var effectsLevel = DeckSounds.defaultLevel
     @AppStorage(ReelFeel.enabledKey) private var reelHaptics = true
     @AppStorage(ReelFeel.captureKey) private var recordingHaptics = true
@@ -47,65 +54,45 @@ struct VoiceNotes: View {
         Binding(get: { deck.error != nil && !browsing }, set: { if !$0 { deck.error = nil } })
     }
     var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width, h = geo.size.height
-            ZStack {
-                LinearGradient(colors: [Color(white: 0.94), Color(white: 0.82), Color(white: 0.75)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                    .ignoresSafeArea()
-                Image("StickyPaperGrain").resizable(resizingMode: .tile).opacity(0.145).blendMode(.multiply)
-                    .ignoresSafeArea().allowsHitTesting(false)
-                if deck.mixing {
-                    mixLayout(width: w, height: h)
-                } else if closed && w <= h {
-                    logo.frame(width: w * 0.31, height: 44).position(x: w * 0.178, y: h * 0.083)
-                    filesButton.position(x: w * 0.387, y: h * 0.083)
-                    display.frame(width: w * 0.35, height: h * 0.103).position(x: w * 0.651, y: h * 0.083)
-                    transport(width: w * 0.98, height: h * 0.61, rockerOnRight: true).position(x: w * 0.5, y: h * 0.467)
-                    DeckGrille().frame(width: w * 0.14, height: h * 0.041).position(x: w * 0.127, y: h * 0.754)
-                    keys.frame(width: w * 0.74, height: h * 0.2).position(x: w * 0.63, y: h * 0.9)
-                    VStack(spacing: 3) { level; knob(min(w * 0.211, h * 0.147)) }
-                        .position(x: w * 0.129, y: h * 0.891)
-                } else if closed {
-                    transport(width: w * 0.58, height: h * 0.87).position(x: w * 0.30, y: h * 0.5)
-                    logo.frame(width: w * 0.24, height: 44).position(x: w * 0.72, y: h * 0.107)
-                    filesButton.position(x: w * 0.924, y: h * 0.107)
-                    display.frame(width: w * 0.35, height: h * 0.218).position(x: w * 0.793, y: h * 0.325)
-                    DeckGrille().frame(width: w * 0.146, height: h * 0.102).position(x: w * 0.69, y: h * 0.558)
-                    level.position(x: w * 0.69, y: h * 0.68)
-                    knob(min(w * 0.173, h * 0.25)).position(x: w * 0.878, y: h * 0.598)
-                    keys.frame(width: w * 0.4, height: h * 0.25).position(x: w * 0.8, y: h * 0.875)
-                } else if w <= h {
-                    logo.frame(width: w * 0.31, height: 44).position(x: w * 0.19, y: h * 0.066)
-                    DeckGrille().frame(width: w * 0.31, height: h * 0.04).position(x: w * 0.794, y: h * 0.065)
-                    transport(width: w * 0.59, height: h * 0.435).position(x: w * 0.31, y: h * 0.357)
-                    display.frame(width: w * 0.33, height: h * 0.106).position(x: w * 0.79, y: h * 0.176)
-                    wave.frame(width: w * 0.33, height: h * 0.121).position(x: w * 0.79, y: h * 0.313)
-                    level.position(x: w * 0.697, y: h * 0.505)
-                    knob(min(w * 0.175, h * 0.162)).position(x: w * 0.865, y: h * 0.497)
-                    recent.frame(width: w * 0.90, height: h * 0.226).position(x: w * 0.5, y: h * 0.71)
-                    keys.frame(width: w, height: h * 0.17).position(x: w * 0.5, y: h * 0.915)
+        GeometryReader { proxy in
+            let frame = proxy.frame(in: .global)
+            let wide = proxy.size.width > proxy.size.height
+            // Keep the full camera edge clear on the folded cover, including
+            // hosts that hide the status bar and supply a zero safe inset.
+            let top = closed && !wide ? max(0, 54 - frame.minY) : 0
+            let side = closed && wide ? max(0, 54 - frame.minX) : 0
+            VStack(spacing: 0) {
+                navigation
+                if classic {
+                    GeometryReader { area in
+                        let w = area.size.width, h = area.size.height
+                        if deck.mixing { mixLayout(width: w, height: h) }
+                        else { hardware(width: w, height: h) }
+                    }
                 } else {
-                    logo.frame(width: w * 0.23, height: 44).position(x: w * 0.147, y: h * 0.075)
-                    DeckGrille().frame(width: w * 0.21, height: h * 0.042).position(x: w * 0.406, y: h * 0.077)
-                    transport(width: w * 0.542, height: h * 0.66).position(x: w * 0.286, y: h * 0.486)
-                    display.frame(width: w * 0.371, height: h * 0.15).position(x: w * 0.769, y: h * 0.132)
-                    wave.frame(width: w * 0.371, height: h * 0.136).position(x: w * 0.769, y: h * 0.303)
-                    recent.frame(width: w * 0.371, height: h * 0.331).position(x: w * 0.769, y: h * 0.573)
-                    level.position(x: w * 0.738, y: h * 0.89)
-                    knob(min(w * 0.15, h * 0.18)).position(x: w * 0.887, y: h * 0.89)
-                    keys.frame(width: w * 0.55, height: h * 0.166).position(x: w * 0.275, y: h * 0.917)
+                    SongRoom(deck: deck, open: openRecordings, capture: {
+                        deck.record(haptics: allowRecordingFeedback)
+                    })
                 }
-                if !deck.mixing {
-                    practiceButton.position(x: w * (closed ? (w <= h ? 0.918 : 0.58) : 0.523),
-                                            y: h * (closed ? (w <= h ? 0.083 : 0.107) : 0.068))
-                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.top, top).padding(.horizontal, side)
+            .disabled(deck.importing)
+            .overlay {
                 if deck.importing {
-                    ProgressView("Importing audio…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    ProgressView("Adding audio…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
                 }
-            }.frame(width: w, height: h).foregroundStyle(Color(white: 0.13)).disabled(deck.importing)
+            }
         }
-        .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
-        .preferredColorScheme(.light).statusBarHidden().persistentSystemOverlays(.hidden)
+        .background {
+            ZStack {
+                if classic {
+                    LinearGradient(colors: [Color(white: 0.94), Color(white: 0.82), Color(white: 0.75)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Image("StickyPaperGrain").resizable(resizingMode: .tile).opacity(0.145).blendMode(.multiply)
+                } else { Color(uiColor: .systemGroupedBackground) }
+            }.ignoresSafeArea().allowsHitTesting(false)
+        }
+        .preferredColorScheme(.light).statusBarHidden()
         .modifier(NotebookHingeObserver { status, _ in if status != .unavailable { posture = status } })
         .task {
             guard !launched else { return }
@@ -147,17 +134,93 @@ struct VoiceNotes: View {
         }
         .onDisappear { feedback.spin(.still); feedback.suspend(); deck.closeControls() }
         .sheet(isPresented: $practice) { GuitarPractice(deck: deck) }
-        .sheet(isPresented: $browsing) { DeckBrowser(deck: deck) }
+        .sheet(isPresented: $browsing) { DeckBrowser(deck: deck, songView: !classic) }
         .alert("Voice notes", isPresented: alerting) { Button("OK") {} } message: { Text(deck.error ?? "") }
     }
 
-    private var logo: some View {
-        Button { deck.closeControls(); dismiss() } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "chevron.left").font(.system(size: 14, weight: .medium))
-                Text("Still").font(.system(size: 36, weight: .bold, design: .serif)).italic()
-            }.lineLimit(1).minimumScaleFactor(0.58).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel("Back and save")
+    private var navigation: some View {
+        HStack(spacing: 4) {
+            Button { deck.closeControls(); dismiss() } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.left").font(.callout.bold())
+                    Text("Still").font(.system(size: 23, weight: .bold, design: .serif)).italic()
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }.accessibilityLabel("Back and save")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 0) {
+                modeButton("Song", false)
+                modeButton("Reel", true)
+            }.padding(3).background(.black.opacity(0.07), in: Capsule())
+            practiceButton.frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.72)
+        .buttonStyle(.plain).padding(.horizontal, 14).padding(.vertical, 4)
+        .disabled(deck.recording || deck.waiting || deck.scan != nil || dragging)
+    }
+
+    private func modeButton(_ title: String, _ reel: Bool) -> some View {
+        Button {
+            guard classic != reel else { return }
+            deck.flushMix()
+            deck.disarm()
+            deck.mixing = false
+            classic = reel
+            feedback.tick()
+        } label: {
+            Text(title).frame(minWidth: 58, minHeight: 44)
+                .background(classic == reel ? Color.white : .clear, in: Capsule())
+                .contentShape(Rectangle())
+        }.accessibilityAddTraits(classic == reel ? .isSelected : [])
+    }
+
+    // Grille, display and buttons use separate layout slots in every posture.
+    private func panel(_ height: CGFloat) -> some View {
+        HStack(spacing: 12) {
+            filesButton
+            DeckGrille().frame(minWidth: 32, maxWidth: 140).frame(height: 24)
+            display.frame(maxWidth: 210).frame(height: height).layoutPriority(1)
+        }.padding(.horizontal, 12)
+    }
+
+    private func lowerKeys(_ height: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            VStack(spacing: 3) {
+                level
+                knob(max(38, min(82, height - 21)))
+            }.frame(minWidth: 66)
+            keys
+        }.frame(height: height)
+    }
+
+    @ViewBuilder private func hardware(width w: CGFloat, height h: CGFloat) -> some View {
+        if w > h {
+            let side = w * 0.47
+            HStack(spacing: 4) {
+                transport(width: max(48, w - side - 4), height: max(46, h - 8))
+                VStack(spacing: 6) {
+                    panel(min(88, h * 0.24))
+                    if !closed && h > 380 {
+                        recent.frame(height: h * 0.28).padding(.horizontal, 12)
+                    }
+                    wave.frame(height: min(90, h * 0.18)).padding(.horizontal, 12)
+                    Spacer(minLength: 0)
+                    lowerKeys(min(100, h * 0.26))
+                }.frame(width: side)
+            }.frame(width: w, height: h)
+        } else {
+            let head = min(88, h * 0.135)
+            let foot = min(118, h * 0.19)
+            let list = !closed && h > 540 ? h * 0.20 : 0
+            let dial = max(52, min(w, h - head - foot - list - 24))
+            VStack(spacing: 6) {
+                panel(head)
+                Spacer(minLength: 0)
+                transport(width: min(w, dial + 46), height: dial, rockerOnRight: closed)
+                Spacer(minLength: 0)
+                if list > 0 { recent.frame(height: list).padding(.horizontal, 20) }
+                lowerKeys(foot)
+            }.frame(width: w, height: h)
+        }
     }
 
     private func openRecordings() {
@@ -170,10 +233,12 @@ struct VoiceNotes: View {
             if deck.mode == .playing { deck.play() }
             practice = true
         } label: {
-            Image(systemName: "metronome").font(.system(size: 17, weight: .medium))
+            HStack(spacing: 4) {
+                Image(systemName: "metronome")
+                Text("Practice")
+            }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 .foregroundStyle(deck.countIn || deck.metronome || deck.loopOn || deck.practiceRate != 1 ? Color.orange : Color.primary)
-        }.buttonStyle(DeckButtonStyle(feedback: feedback, round: true)).frame(width: 44, height: 44)
-            .disabled(deck.recording || deck.waiting || deck.scan != nil || dragging).accessibilityLabel("Practice")
+        }.accessibilityLabel("Practice")
     }
 
     private var filesButton: some View {
@@ -227,7 +292,7 @@ struct VoiceNotes: View {
         let wide = w > h
         let keyHeight = min(110, max(66, h * 0.16))
         let panelWidth = wide ? w * 0.45 : w - 32
-        let dial = min(wide ? w * 0.44 : w * 0.77, h * (wide ? 0.68 : 0.405))
+        let dial = min(wide ? w * 0.44 : w * 0.77, h * (wide ? 0.68 : 0.36))
         let x = wide ? w * 0.736 : w * 0.5
         let top = min(84, max(55, h * 0.12))
         display.frame(width: panelWidth * 0.64, height: top).position(x: x - panelWidth * 0.16, y: top * 0.62)
@@ -260,7 +325,7 @@ struct VoiceNotes: View {
     }
 
     private func transport(width: CGFloat, height: CGFloat, rockerOnRight: Bool = false) -> some View {
-        let diameter = min(width - 46, height)
+        let diameter = max(1, min(width - 46, height))
         let rocker = DeckRocker(deck: deck, feedback: feedback)
             .frame(width: 44, height: max(96, diameter * 0.52))
             .allowsHitTesting(!dragging)

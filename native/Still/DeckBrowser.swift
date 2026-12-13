@@ -1,13 +1,13 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-private struct DeckDelivery: Identifiable {
+struct DeckDelivery: Identifiable {
     let url: URL
     let temporary: Bool
     var id: URL { url }
 }
 
-private struct DeckShare: UIViewControllerRepresentable {
+struct DeckShare: UIViewControllerRepresentable {
     let delivery: DeckDelivery
     func makeUIViewController(context: Context) -> UIActivityViewController {
         let controller = UIActivityViewController(activityItems: [delivery.url], applicationActivities: nil)
@@ -21,6 +21,7 @@ private struct DeckShare: UIViewControllerRepresentable {
 
 struct DeckBrowser: View {
     @ObservedObject var deck: VoiceDeck
+    var songView = false
     @Environment(\.dismiss) private var dismiss
     @State private var rename: DeckFile?
     @State private var deleting: DeckFile?
@@ -48,9 +49,10 @@ struct DeckBrowser: View {
                     }
                     Button("Import audio", systemImage: "music.note.list") { music = true }
                 } footer: {
-                    Text("Select one or more MP3, WAV, AIFF, CAF or M4A files to start a song. Record adds a take to the loaded song. New recording starts with a blank reel.")
+                    Text("New recording starts a separate song. Your saved parts stay together.")
                 }
                 Section("Recordings") { rows(matches) }
+                DisclosureGroup("Recorder settings") {
                 if #available(iOS 26, *) {
                     Toggle("Automatically name voice notes", isOn: $automaticTitles)
                         .onChange(of: automaticTitles) { _, enabled in
@@ -82,15 +84,16 @@ struct DeckBrowser: View {
                         Text("The microphone may pick up vibration or system sounds. Turn off While recording for a quieter take.")
                     }
                 }
+                }
                 Section {
                     Button("Restore a mix", systemImage: "square.and.arrow.down") { restore = true }
                 } footer: {
-                    Text("Tap the recorder display to mix. Use Back up tracks in a recording’s menu to save an editable .stillmix file. Restoring creates a new recording.")
+                    Text("Open a .stillmix file to get all its parts back as a new song.")
                 }
             }
             .disabled(busy)
             .overlay { if busy { ProgressView("Preparing audio…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)) } }
-            .navigationTitle("Recordings").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(songView ? "Songs and recordings" : "Recordings").navigationBarTitleDisplayMode(.inline)
             .searchable(text: $search, prompt: "Search recordings")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(busy) } }
             .interactiveDismissDisabled(busy)
@@ -107,7 +110,7 @@ struct DeckBrowser: View {
                                 try DeckMusic.create(sources, in: DeckFiles.directory())
                             }.value
                             await deck.reload(prefer: url)
-                            if deck.canPlay { deck.mixing = true }
+                            if deck.canPlay && !songView { deck.mixing = true }
                             dismiss()
                         } catch { deck.error = error.localizedDescription }
                     }
