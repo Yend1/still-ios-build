@@ -27,25 +27,69 @@ final class LibraryCoverThumbnailTests: XCTestCase {
         XCTAssertEqual(decoded.pages[1].displayName(at: 1), "Page 2")
     }
 
-    @MainActor func testRecorderAtAllFourDuoSizes() throws {
-        // The folded simulator can ignore XCUIDevice orientation requests.
-        // Render the same production view with explicit bounds as well.
+    @MainActor func testRecorderAtAllFourDuoSizes() async throws {
+        // Hosting the actual UIKit scroll view is important. ImageRenderer
+        // omits its contents, and the folded simulator can ignore rotation.
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let parent = UIViewController()
+        window.rootViewController = parent
+        window.isHidden = false
+        defer { window.isHidden = true }
+        func capture<V: View>(_ view: V, size: CGSize, name: String) async throws {
+            let host = UIHostingController(rootView: view)
+            host.safeAreaRegions = []
+            parent.addChild(host)
+            parent.view.addSubview(host.view)
+            host.didMove(toParent: parent)
+            defer {
+                host.willMove(toParent: nil)
+                host.view.removeFromSuperview()
+                host.removeFromParent()
+            }
+            host.view.frame = CGRect(origin: .zero, size: size)
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(500))
+            let image = UIGraphicsImageRenderer(size: size).image { _ in
+                host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+            }
+            let proof = XCTAttachment(image: image)
+            proof.name = name
+            proof.lifetime = .keepAlways
+            add(proof)
+            XCTAssertEqual(image.size.width, size.width, accuracy: 0.1)
+            XCTAssertEqual(image.size.height, size.height, accuracy: 0.1)
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let pulse = try XCTUnwrap(Bundle(for: LibraryCoverThumbnailTests.self).url(forResource: "Pulse", withExtension: "mp3"))
+        let song = try DeckMusic.create([pulse, pulse], in: root)
+        let deck = VoiceDeck()
+        defer { deck.closeControls() }
+        deck.select(DeckFile(url: song, date: Date()))
+        var beat = deck.mix
+        beat.tracks[0].steps = 0x1111
+        beat.tracks[1].steps = 0x1010
+        beat.tracks[0].name = "Rhythm"
+        beat.tracks[1].name = "Backbeat"
+        try deck.applyArrangement(beat)
         for closed in [true, false] {
             for wide in [false, true] {
                 let narrow: CGFloat = closed ? 466 : 660
                 let long: CGFloat = closed ? 678 : 852
                 let size = CGSize(width: wide ? long : narrow, height: wide ? narrow : long)
+                let label = "\(closed ? "closed" : "open") \(wide ? "landscape" : "portrait")"
                 for reel in [true, false] {
-                let renderer = ImageRenderer(content: VoiceNotes(initiallyClosed: closed, showReel: reel).frame(width: size.width, height: size.height))
-                renderer.scale = 2
-                let image = try XCTUnwrap(renderer.uiImage)
-                let proof = XCTAttachment(image: image)
-                proof.name = (reel ? "Deck " : "Song ") + "\(closed ? "closed" : "open") \(wide ? "landscape" : "portrait")"
-                proof.lifetime = .keepAlways
-                add(proof)
-                XCTAssertEqual(image.size.width, size.width, accuracy: 0.1)
-                XCTAssertEqual(image.size.height, size.height, accuracy: 0.1)
+                    let view = VoiceNotes(initiallyClosed: closed, showReel: reel)
+                        .environment(\.simulatedNotebookPosture, closed ? .closed : .flat)
+                    try await capture(view, size: size, name: (reel ? "Deck " : "Song ") + label)
                 }
+                let limited = CGSize(width: size.width - (closed ? (wide ? 108 : 84) : 0),
+                                     height: size.height - (closed ? 146 : 92))
+                let room = SongRoom(deck: deck, open: {}, capture: {}).background(Color(uiColor: .systemGroupedBackground))
+                try await capture(room, size: limited, name: "Song mix " + label)
             }
         }
     }
