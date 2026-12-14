@@ -84,6 +84,8 @@ jobs:
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testBookAndBackupCopiedFromFilesImportWithOneTap)
           elif [[ "${{ inputs.task }}" == desk-curl-* ]]; then
             test_args+=(-only-testing:StillFocusedUITests/NotebookPageLinkJourneyTests
+                       -only-testing:StillFocusedTests/CurlWritingTests
+                       -only-testing:StillFocusedTests/PageLinkPlacementTests
                        -only-testing:StillFocusedTests/ImportedWritingExtentTests)
           elif [[ "${{ inputs.task }}" == desk-music-tests ]]; then
             test_args+=(-only-testing:StillFocusedTests/DeckMixTests

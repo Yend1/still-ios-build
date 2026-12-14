@@ -1433,6 +1433,21 @@ struct CurlBook: UIViewControllerRepresentable {
             return !root.session.readOnly
         }
 
+        func resumePageInput() {
+            let root = hosting.rootView
+            guard isViewLoaded, root.placementID == nil,
+                  root.session.canReceiveInput(pageID: pageID, hostID: hostID) else { return }
+            view.setNeedsLayout()
+            guard view.window != nil else { return }
+            view.layoutIfNeeded()
+            // Reuse the normal, validated first-stroke sizing path. Do not
+            // commit a scroll extension on a previously sized or imported page.
+            if root.store.needsDeviceGeometry(bookID: root.bookID, pageID: pageID) {
+                measurePaper(in: scroll.bounds.size)
+                root.session.inputOwner(hostID).commitMeasuredPaper?()
+            }
+        }
+
         private func measurePaper(in viewport: CGSize) {
             var root = hosting.rootView
             guard root.session.canReceiveInput(pageID: pageID, hostID: hostID),
@@ -1567,6 +1582,10 @@ struct CurlBook: UIViewControllerRepresentable {
                     activate(currentHost)
                 }
                 currentHost?.refreshCanvasGeometry()
+                if let currentHost, parent.stickyPeel == nil,
+                   parent.store.needsDeviceGeometry(bookID: parent.bookID, pageID: currentHost.pageID) {
+                    currentHost.resumePageInput()
+                }
                 warmTurnPreviews(around: index, pages: pages, controller: controller)
                 return
             }
@@ -1580,12 +1599,7 @@ struct CurlBook: UIViewControllerRepresentable {
                 guard let self else { return }
                 self.parent.session.recordInputEvent("programmatic completion=\(completed)")
                 if let visible = controller?.viewControllers?.first as? PageHost { self.activate(visible) }
-                self.setTransitioning(false)
-                if let controller {
-                    self.configureInput(controller)
-                    self.scheduleUpdate(controller)
-                }
-                self.trimHosts(near: self.shownIndex)
+                self.finishPageTurn(on: controller)
             }
         }
         private func turnPreview(for index: Int, pages: [NotePage], in controller: UIViewController) -> NotebookTurnPreview? {
@@ -1682,8 +1696,7 @@ struct CurlBook: UIViewControllerRepresentable {
                 fold.follow(drag.current)
                 let commit = drag.state == .ended && fold.shouldComplete(drag)
                 fold.settle(commit) { [weak self] in
-                    guard let self else { return }
-                    self.setTransitioning(false)
+                    guard let self, self.fold === fold else { return }
                     if commit, let source = self.sourcePage, self.parent.session.activePageID == source {
                         var target = self.targetPage
                         if self.appending, self.parent.store.notebook(self.parent.bookID)?.pages.last?.id == source {
@@ -1698,7 +1711,7 @@ struct CurlBook: UIViewControllerRepresentable {
                     }
                     fold.removeFromSuperview(); self.fold = nil
                     self.exposedPage = nil; self.exposedIndex = nil
-                    self.scheduleUpdate(controller)
+                    self.finishPageTurn(on: controller)
                 }
             default: break
             }
@@ -1852,6 +1865,25 @@ struct CurlBook: UIViewControllerRepresentable {
             }
             return false
         }
+        // A finger curl installs its real host without a UIKit animation. It can
+        // finish layout while input is locked, so measurePaper has to skip it.
+        // End the lock and size the visible sheet in the same main-thread turn.
+        // A cancelled curl follows the same path for the original page.
+        func finishPageTurn(on controller: UIPageViewController?) {
+            transitioning = false
+            let session = parent.session
+            if session.isTurning { session.isTurning = false }
+            guard let controller else { return }
+            if !parent.spread, parent.stickyPeel == nil,
+               let visible = controller.viewControllers?.first as? PageHost,
+               session.isActive(pageID: visible.pageID, hostID: visible.hostID) {
+                visible.resumePageInput()
+            }
+            configureInput(controller)
+            trimHosts(near: shownIndex)
+            scheduleUpdate(controller)
+        }
+
         func setTransitioning(_ value: Bool) {
             parent.session.recordInputEvent("curl=\(value) shown=\(shownIndex) requested=\(parent.index)")
             transitioning = value
@@ -1914,9 +1946,7 @@ struct CurlBook: UIViewControllerRepresentable {
                 parent.index = location
                 if parent.store.library.preferences.haptics { UISelectionFeedbackGenerator().selectionChanged() }
             }
-            setTransitioning(false)
-            configureInput(pageViewController)
-            trimHosts(near: shownIndex)
+            finishPageTurn(on: pageViewController)
         }
     }
 }
