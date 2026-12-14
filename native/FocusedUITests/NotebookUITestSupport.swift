@@ -1,10 +1,11 @@
 import XCTest
 
 @MainActor extension XCTestCase {
-    func launchNotebookApp() -> XCUIApplication {
+    func launchNotebookApp(extraArguments: [String] = []) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchArguments = ["--focused-notebook-tests", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments += extraArguments
         app.launchEnvironment["STILL_FOCUSED_RUN"] = UUID().uuidString
         app.launch()
         addTeardownBlock { [weak self] in

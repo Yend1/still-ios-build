@@ -1,6 +1,31 @@
 import XCTest
 
 @MainActor final class NotebookPageLinkJourneyTests: XCTestCase {
+    func testWriteAfterConsecutiveFingerCurlsWithoutArrows() {
+        continueAfterFailure = false
+        let app = launchNotebookApp(extraArguments: ["--focused-curl-ink"])
+        let left = app.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.58))
+        let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.58))
+        let result = app.descendants(matching: .any)["curl-ink-result"].firstMatch
+        func write(_ page: Int, _ total: Int, _ expected: String) {
+            assertPage("Page \(page) of \(total)", in: app)
+            let point = app.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.55))
+            point.tap()
+            let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: result)
+            XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 6), .completed,
+                           "Page \(page) received \(String(describing: result.value)), expected \(expected)")
+        }
+        write(1, 2, "1,0")
+        right.press(forDuration: 0.10, thenDragTo: left)
+        write(2, 2, "1,1")
+        right.press(forDuration: 0.10, thenDragTo: left)
+        write(3, 3, "1,1,1")
+        right.press(forDuration: 0.10, thenDragTo: left)
+        write(4, 4, "1,1,1,1")
+        left.press(forDuration: 0.10, thenDragTo: right)
+        write(3, 4, "1,1,2,1")
+    }
+
     func testEdgeCurlTurnsAnExistingPageAndAddsANewSheet() {
         continueAfterFailure = false
         let app = launchNotebookApp()

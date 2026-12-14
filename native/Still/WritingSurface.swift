@@ -1295,6 +1295,9 @@ struct CurlBook: UIViewControllerRepresentable {
             }
             controller.view.addSubview(mount)
         }
+        #if DEBUG && targetEnvironment(simulator)
+        FocusedCurlProbe.mount(controller, context.coordinator)
+        #endif
         context.coordinator.configureInput(controller)
         return controller
     }
