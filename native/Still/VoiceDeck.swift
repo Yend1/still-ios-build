@@ -82,6 +82,13 @@ enum DeckMotion {
     @Published private(set) var files: [DeckFile] = []
     @Published private(set) var selected: URL?
     @Published private(set) var elapsed = 0.0
+    // Only travel turns the disc. Cueing the audio (Stop, reload, loop, overdub)
+    // leaves the marker and hub where they were on the last display tick.
+    private(set) var reelDegrees = 0.0
+    private func advance(to time: Double) {
+        if !mixing { reelDegrees += (time - elapsed) * 60 }
+        elapsed = time
+    }
     @Published private(set) var duration = 0.0
     @Published private(set) var levels: [CGFloat] = []
     @Published private(set) var volume = min(10, max(0, UserDefaults.standard.object(forKey: "voice.playbackLevel") as? Int ?? 7))
@@ -174,6 +181,7 @@ enum DeckMotion {
         var next = mix
         change(&next.tracks[trackIndex])
         next.tracks[trackIndex].level = min(100, max(0, next.tracks[trackIndex].level))
+        if mixing { reelDegrees += Double(next.tracks[trackIndex].level - track.level) * 3 }
         mix = next
         player?.balance(mix, volume: volume)
         redrawWave()
@@ -205,7 +213,7 @@ enum DeckMotion {
         player = updated
         duration = updated.duration
         updated.balance(mix, volume: volume)
-        scrub(to: point < duration ? point : 0)
+        seek(to: point < duration ? point : 0, turnDisc: false)
         loadWave(selected)
     }
 
@@ -237,7 +245,7 @@ enum DeckMotion {
             select(files.first(where: { $0.url == original }) ?? DeckFile(url: original, date: Date()))
             if canPlay {
                 trackIndex = next.tracks.count - 1
-                scrub(to: point)
+                seek(to: point, turnDisc: false)
                 mixing = true
             }
         } catch { self.error = error.localizedDescription }
@@ -309,7 +317,7 @@ enum DeckMotion {
         guard canPlay, let player, duration > 0 else { return false }
         let playing = mode == .playing
         if playing {
-            elapsed = player.position
+            advance(to: player.position)
             player.pause()
         }
         let start = ProcessInfo.processInfo.systemUptime
@@ -330,7 +338,7 @@ enum DeckMotion {
 
     private func updateScan(_ movement: DeckScan, released: Bool = false) {
         let point = movement.position(at: ProcessInfo.processInfo.systemUptime, duration: duration, released: released)
-        elapsed = point.time
+        advance(to: point.time)
         let moving = elapsed > 0 && elapsed < duration
         effects?.wind(moving ? point.speed / DeckScan.maximum : 0)
     }
@@ -412,8 +420,13 @@ enum DeckMotion {
     }
 
     func scrub(to time: Double) {
+        seek(to: time, turnDisc: true)
+    }
+
+    private func seek(to time: Double, turnDisc: Bool) {
         guard canPlay, let player, time.isFinite else { return }
-        elapsed = min(duration, max(0, time))
+        let target = min(duration, max(0, time))
+        if turnDisc { advance(to: target) } else { elapsed = target }
         if mode == .playing {
             do { try beginPlayback(player) }
             catch { stop(); self.error = error.localizedDescription }
@@ -440,13 +453,13 @@ enum DeckMotion {
                 if value != beatsLeft { beatsLeft = value }
                 if value > 0 { return }
             }
-            elapsed = (takeStart ?? 0) + recorder.currentTime
+            advance(to: (takeStart ?? 0) + recorder.currentTime)
             recorder.updateMeters()
             levels.append(CGFloat(max(0, min(1, (recorder.averagePower(forChannel: 0) + 55) / 55))))
             if levels.count > 96 { levels.removeFirst() }
         } else if let player, mode == .playing {
-            elapsed = player.position
-            if loopOn && validLoop && elapsed >= loopB { scrub(to: loopA) }
+            advance(to: player.position)
+            if loopOn && validLoop && elapsed >= loopB { seek(to: loopA, turnDisc: false) }
             else if elapsed >= duration { stop(); sound(.release) }
         }
     }
@@ -573,7 +586,7 @@ enum DeckMotion {
         recorder.pause()
         soloClick?.pause()
         player?.pause()
-        elapsed = (takeStart ?? 0) + recorder.currentTime
+        advance(to: (takeStart ?? 0) + recorder.currentTime)
         timer?.invalidate()
         timer = nil
         let contact = UUID()
@@ -614,7 +627,7 @@ enum DeckMotion {
     func play() {
         guard canPlay, let player else { return }
         if mode == .playing {
-            elapsed = player.position
+            advance(to: player.position)
             player.pause()
             mode = .paused
             deactivate()

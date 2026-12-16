@@ -115,8 +115,16 @@ import XCTest
             let lcd = app.descendants(matching: .any)["Recorder display"].firstMatch
             XCTAssertTrue(disc.waitForExistence(timeout: 60))
             Thread.sleep(forTimeInterval: 4)
+            let recording = XCTAttachment(screenshot: app.screenshot())
+            recording.name = "Voice \(posture) recording"
+            recording.lifetime = .keepAlways
+            add(recording)
             tapButton("Stop", in: app)
             waitForHittable(app.buttons["Play"], in: app)
+            let stopped = XCTAttachment(screenshot: app.screenshot())
+            stopped.name = "Voice \(posture) stopped"
+            stopped.lifetime = .keepAlways
+            add(stopped)
             let middle = CGVector(dx: 0.5, dy: 0.5)
             app.descendants(matching: .any)["Fast forward"].firstMatch.coordinate(withNormalizedOffset: middle).press(forDuration: 0.08)
             lcd.tap()
@@ -319,6 +327,15 @@ import XCTest
             XCTAssertFalse(knob.frame.intersects(app.buttons["Record"].frame))
             if posture == "closed", app.frame.height > app.frame.width {
                 XCTAssertLessThanOrEqual(knob.frame.maxX, app.buttons["Record"].frame.minX + 1)
+                let header = [app.buttons["Back and save"], app.buttons["Practice"], app.buttons["Recordings"],
+                              app.descendants(matching: .any)["Recorder display"].firstMatch]
+                for item in header {
+                    XCTAssertTrue(item.isHittable)
+                    XCTAssertLessThanOrEqual(item.frame.maxX, app.frame.minX + app.frame.width * 0.84)
+                }
+                for (left, right) in zip(header, header.dropFirst()) {
+                    XCTAssertLessThanOrEqual(left.frame.maxX, right.frame.minX)
+                }
             }
             let proof = XCTAttachment(screenshot: app.screenshot())
             proof.name = "Voice \(posture) launch"

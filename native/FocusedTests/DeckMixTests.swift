@@ -70,6 +70,36 @@ final class DeckMixTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: root), original)
     }
 
+    @MainActor func testDiscKeepsItsAngleThroughStopReselectAndEndOfPlayback() async throws {
+        let clip = DeckFile(url: try tone("Reel", 440), date: Date())
+        let deck = VoiceDeck()
+        defer { deck.closeControls() }
+        deck.select(clip)
+        deck.scrub(to: 0.75)
+        XCTAssertEqual(deck.reelDegrees, 45, accuracy: 0.001)
+        deck.pressStop()
+        XCTAssertEqual(deck.elapsed, 0)
+        XCTAssertEqual(deck.reelDegrees, 45, accuracy: 0.001)
+        // Saving a new take also selects it and cues the counter again.
+        deck.select(clip)
+        deck.scrub(to: 0.5)
+        XCTAssertEqual(deck.reelDegrees, 75, accuracy: 0.001)
+        deck.scrub(to: 0.25)
+        XCTAssertEqual(deck.reelDegrees, 60, accuracy: 0.001)
+        deck.play()
+        XCTAssertEqual(deck.mode, .playing)
+        deck.pressStop()
+        XCTAssertEqual(deck.reelDegrees, 60, accuracy: 0.001)
+        deck.play()
+        let deadline = Date().addingTimeInterval(6)
+        while deck.mode == .playing && Date() < deadline {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertEqual(deck.mode, .ready)
+        XCTAssertEqual(deck.elapsed, 0)
+        XCTAssertEqual(deck.reelDegrees, 60 + deck.duration * 60, accuracy: 0.001)
+    }
+
     @MainActor func testGuitarPracticeAndImportOnLoadedSong() async throws {
         let pulse = try XCTUnwrap(Bundle(for: DeckMixTests.self).url(forResource: "Pulse", withExtension: "mp3"))
         let song = try DeckMusic.create([pulse], in: dir)

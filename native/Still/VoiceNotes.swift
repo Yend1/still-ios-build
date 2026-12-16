@@ -28,11 +28,11 @@ struct VoiceNotes: View {
         if let scan = deck.scan {
             guard deck.elapsed > 0, deck.elapsed < deck.duration else { return .still }
             let speed = scan.position(at: ProcessInfo.processInfo.systemUptime, duration: deck.duration).speed
-            return .moving(at: deck.elapsed, speed: speed, recording: false)
+            return .moving(at: deck.reelDegrees / 60, speed: speed, recording: false)
         }
         switch deck.mode {
-        case .playing: return .moving(at: deck.elapsed, speed: 1, recording: false)
-        case .recording where recordingHaptics: return .moving(at: deck.elapsed, speed: 1, recording: true)
+        case .playing: return .moving(at: deck.reelDegrees / 60, speed: 1, recording: false)
+        case .recording where recordingHaptics: return .moving(at: deck.reelDegrees / 60, speed: 1, recording: true)
         default: return .still
         }
     }
@@ -57,9 +57,14 @@ struct VoiceNotes: View {
                 if deck.mixing {
                     mixLayout(width: w, height: h)
                 } else if closed && w <= h {
-                    logo.frame(width: w * 0.31, height: 44).position(x: w * 0.178, y: h * 0.083)
-                    filesButton.position(x: w * 0.387, y: h * 0.083)
-                    display.frame(width: w * 0.35, height: h * 0.103).position(x: w * 0.651, y: h * 0.083)
+                    // The folded camera and microphone indicator occupy the upper
+                    // trailing corner even when the full-bleed view reports no inset.
+                    HStack(spacing: min(12, max(5, (w - 300) * 0.08))) {
+                        logo.frame(height: 44)
+                        practiceButton
+                        filesButton
+                        display.frame(width: w * 0.35, height: h * 0.103)
+                    }.frame(width: w * 0.802).position(x: w * 0.424, y: h * 0.083)
                     transport(width: w * 0.98, height: h * 0.61, rockerOnRight: true).position(x: w * 0.5, y: h * 0.467)
                     DeckGrille().frame(width: w * 0.14, height: h * 0.041).position(x: w * 0.127, y: h * 0.754)
                     keys.frame(width: w * 0.74, height: h * 0.2).position(x: w * 0.63, y: h * 0.9)
@@ -67,8 +72,11 @@ struct VoiceNotes: View {
                         .position(x: w * 0.129, y: h * 0.891)
                 } else if closed {
                     transport(width: w * 0.58, height: h * 0.87).position(x: w * 0.30, y: h * 0.5)
-                    logo.frame(width: w * 0.24, height: 44).position(x: w * 0.72, y: h * 0.107)
-                    filesButton.position(x: w * 0.924, y: h * 0.107)
+                    HStack(spacing: 12) {
+                        logo.frame(height: 44)
+                        practiceButton
+                        filesButton
+                    }.frame(width: w * 0.35).position(x: w * 0.793, y: h * 0.107)
                     display.frame(width: w * 0.35, height: h * 0.218).position(x: w * 0.793, y: h * 0.325)
                     DeckGrille().frame(width: w * 0.146, height: h * 0.102).position(x: w * 0.69, y: h * 0.558)
                     level.position(x: w * 0.69, y: h * 0.68)
@@ -95,9 +103,8 @@ struct VoiceNotes: View {
                     knob(min(w * 0.15, h * 0.18)).position(x: w * 0.887, y: h * 0.89)
                     keys.frame(width: w * 0.55, height: h * 0.166).position(x: w * 0.275, y: h * 0.917)
                 }
-                if !deck.mixing {
-                    practiceButton.position(x: w * (closed ? (w <= h ? 0.918 : 0.58) : 0.523),
-                                            y: h * (closed ? (w <= h ? 0.083 : 0.107) : 0.068))
+                if !deck.mixing && !closed {
+                    practiceButton.position(x: w * (w <= h ? 0.523 : 0.547), y: h * 0.068)
                 }
                 if deck.importing {
                     ProgressView("Importing audio…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
@@ -230,9 +237,11 @@ struct VoiceNotes: View {
         let dial = min(wide ? w * 0.44 : w * 0.77, h * (wide ? 0.68 : 0.405))
         let x = wide ? w * 0.736 : w * 0.5
         let top = min(84, max(55, h * 0.12))
-        display.frame(width: panelWidth * 0.64, height: top).position(x: x - panelWidth * 0.16, y: top * 0.62)
+        let headerWidth = closed && !wide ? w * 0.80 : panelWidth
+        let headerX = closed && !wide ? w * 0.425 : x
+        display.frame(width: headerWidth * 0.64, height: top).position(x: headerX - headerWidth * 0.16, y: top * 0.62)
         Button("Done") { toggleMix() }.font(.headline)
-            .frame(width: panelWidth * 0.32, height: 48).position(x: x + panelWidth * 0.34, y: top * 0.62)
+            .frame(width: headerWidth * 0.32, height: 48).position(x: headerX + headerWidth * 0.34, y: top * 0.62)
         playbackReel(dial).position(x: wide ? w * 0.257 : w / 2, y: wide ? (h - keyHeight) / 2 : top * 1.29 + dial / 2)
         let panelTop = top * 1.32 + (wide ? 0 : dial + 6)
         let panelHeight = max(102, h - keyHeight - panelTop - 9)
@@ -274,7 +283,7 @@ struct VoiceNotes: View {
 
     @ViewBuilder private func reel(_ d: CGFloat) -> some View {
         if deck.recording {
-            DeckReel(angle: reduced ? 0 : deck.elapsed * 60, number: number)
+            DeckReel(angle: reduced ? 0 : deck.reelDegrees, number: number)
                 .frame(width: d, height: d)
                 .overlay { RecordingReelTouch(deck: deck) }
                 .accessibilityElement(children: .ignore)
@@ -287,7 +296,7 @@ struct VoiceNotes: View {
     }
 
     private func playbackReel(_ d: CGFloat) -> some View {
-        DeckReel(angle: reduced ? 0 : deck.mixing ? Double(deck.track.level) * 3 : deck.elapsed * 60, number: number)
+        DeckReel(angle: reduced ? 0 : deck.reelDegrees, number: number)
             .frame(width: d, height: d).contentShape(Circle())
             .gesture(DragGesture(minimumDistance: 0).updating($handlingReel) { _, held, _ in
                 held = true
