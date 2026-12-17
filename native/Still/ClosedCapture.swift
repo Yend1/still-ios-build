@@ -371,10 +371,9 @@ struct ClosedStickyStack: View {
 
     private func recentShelf(_ notes: [Notebook], width: CGFloat, height: CGFloat, vertical: Bool, openDesk: Bool = false) -> some View {
         let gap: CGFloat = 9
-        // Allow for the heading, the padding around the tape and two inter-note gaps.
-        let railItemHeight = max(1, (height - shelfLabelHeight - 10 - 10 - 24) / 3)
-        let itemWidth = vertical ? min(width * 0.77, railItemHeight / 0.83) : max(1, (width - gap * 2) / 3)
-        let itemHeight = vertical ? itemWidth * 0.83 : min(itemWidth * 1.18, max(1, height - shelfLabelHeight - 20))
+        let column = openDesk ? min(140, width / 4) : max(1, (width - gap * 2) / 3)
+        let availableHeight = max(1, height - shelfLabelHeight - (openDesk ? 28 : 20))
+        let row = openDesk ? availableHeight : min(column * 1.18, availableHeight)
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 4) {
                 shelfHeading("Recent")
@@ -388,7 +387,7 @@ struct ClosedStickyStack: View {
             if notes.isEmpty {
                 Text("Pull your note down to save it here.")
                     .font(.footnote).foregroundStyle(Color(hex: "#5E5951"))
-                    .frame(maxWidth: .infinity, minHeight: min(itemHeight, 52), alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: min(availableHeight, 52), alignment: .leading)
             } else {
                 if vertical {
                     GeometryReader { rail in
@@ -399,8 +398,7 @@ struct ClosedStickyStack: View {
                                 ForEach(stride(from: 0, to: notes.count, by: 3).map { $0 }, id: \.self) { start in
                                     VStack(spacing: 12) {
                                         ForEach(notes[start..<min(start + 3, notes.count)]) { note in
-                                            recentButton(note, width: min(rail.size.width * 0.77, rowHeight / 0.83),
-                                                         height: min(rowHeight, rail.size.width * 0.77 * 0.83))
+                                            recentButton(note, width: rail.size.width * 0.77, height: rowHeight)
                                         }
                                     }
                                     .padding(.vertical, inset)
@@ -416,21 +414,13 @@ struct ClosedStickyStack: View {
                     ScrollView(.horizontal) {
                         LazyHStack(spacing: gap) {
                             ForEach(notes) { note in
-                                if openDesk, !note.pages.isEmpty {
-                                    let page = note.pages[min(max(0, note.lastPage), note.pages.count - 1)]
-                                    let column = min(140, width / 4)
-                                    let ratio = page.canvas.aspectRatio
-                                    let w = min(column, max(1, height - shelfLabelHeight - 28) * ratio)
-                                    recentButton(note, width: w, height: w / ratio).frame(width: column)
-                                } else {
-                                    recentButton(note, width: itemWidth, height: itemHeight)
-                                }
+                                recentButton(note, width: column, height: row)
                             }
                         }
                         .padding(.vertical, 5)
                     }
                     .scrollIndicators(.hidden)
-                    .frame(maxHeight: openDesk ? .infinity : itemHeight + 10)
+                    .frame(maxHeight: openDesk ? .infinity : row + 10)
                     .disabled(editorsBusy)
                 }
             }
@@ -454,6 +444,8 @@ struct ClosedStickyStack: View {
                 ClosedStickyPaper(color: page.stickyColor ?? note.color, miniature: true) {
                     ClosedStickyThumbnail(page: page, stock: note.color, assets: store.assets, warm: store.library.preferences.warmPaper)
                 }
+                // Fit the paper, tape and ink together inside the full tappable slot.
+                .aspectRatio(page.canvas.aspectRatio, contentMode: .fit)
                 .frame(width: width, height: height)
                 .contentShape(Rectangle())
             }

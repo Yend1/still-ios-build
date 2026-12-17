@@ -247,6 +247,73 @@ import XCTest
         XCTAssertEqual(store.notebook(written)?.pages.first, expected)
     }
 
+    func testRecentPaperMatchesEachSavedCanvasOnBothDesks() async throws {
+        let store = NotebookStore(root: root, seed: false)
+        let active = UUID()
+        FocusedNotebookFixture.seedStickyNotes(store, activeID: active)
+        store.edit(active) { $0.pages[0].geometry = StickyPadFormat.square.geometry }
+        let pads: [String: StickyPadFormat] = ["Trail sketch": .square, "Call at three": .list, "Paper plane": .wide]
+        var expected: [UUID: CGFloat] = [:]
+        for note in store.recentClosedNotes {
+            let pad = try XCTUnwrap(pads[note.title])
+            store.edit(note.id) { $0.pages[0].geometry = pad.geometry }
+            expected[note.pages[0].id] = pad.size.width / pad.size.height
+        }
+        XCTAssertEqual(expected.count, 3)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let parent = UIViewController()
+        window.rootViewController = parent
+        window.isHidden = false
+        defer { window.isHidden = true }
+        func previews(_ view: UIView) -> [ClosedStickyThumbnail.Thumbnail] {
+            if let thumbnail = view as? ClosedStickyThumbnail.Thumbnail { return [thumbnail] }
+            return view.subviews.flatMap { previews($0) }
+        }
+        for closed in [true, false] {
+            let posture: NotebookFoldIntent.Status = closed ? .closed : .flat
+            let host = UIHostingController(rootView: ClosedStickyStack(store: store, returnsOnUnfold: false, initialPosture: posture)
+                .environment(\.simulatedNotebookPosture, posture))
+            host.safeAreaRegions = []
+            parent.addChild(host)
+            parent.view.addSubview(host.view)
+            host.didMove(toParent: parent)
+            defer {
+                host.willMove(toParent: nil)
+                host.view.removeFromSuperview()
+                host.removeFromParent()
+            }
+            let short: CGFloat = closed ? 466 : 660
+            let long: CGFloat = closed ? 678 : 852
+            for landscape in [false, true] {
+                let size = CGSize(width: landscape ? long : short, height: landscape ? short : long)
+                host.view.frame = CGRect(origin: .zero, size: size)
+                host.view.setNeedsLayout()
+                host.view.layoutIfNeeded()
+                try await Task.sleep(for: .milliseconds(350))
+                let sheets = previews(host.view)
+                XCTAssertEqual(Set(sheets.compactMap { $0.request?.page.id }), Set(expected.keys))
+                for sheet in sheets {
+                    let request = try XCTUnwrap(sheet.request)
+                    let ratio = try XCTUnwrap(expected[request.page.id])
+                    await sheet.load?.value
+                    XCTAssertNotNil(sheet.imageView.image)
+                    let frame = sheet.convert(sheet.bounds, to: host.view)
+                    XCTAssertTrue(host.view.bounds.insetBy(dx: -1, dy: -1).contains(frame))
+                    XCTAssertGreaterThan(min(frame.width, frame.height), 30)
+                    XCTAssertEqual(frame.width, frame.height * ratio, accuracy: 1.5, "Recent at \(size)")
+                }
+                let image = UIGraphicsImageRenderer(size: size).image { _ in
+                    host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+                }
+                let proof = XCTAttachment(image: image)
+                proof.name = "Recent \(closed ? "closed" : "open") \(landscape ? "landscape" : "portrait")"
+                proof.lifetime = .keepAlways
+                add(proof)
+            }
+        }
+    }
+
     func testOpenPadWritesOnTheSameCanvasInPortraitAndLandscape() async throws {
         let store = NotebookStore(root: root, seed: false)
         let active = UUID()
