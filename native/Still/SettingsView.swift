@@ -11,6 +11,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(FountainPlayback.setting) private var fountainSound = false
     @AppStorage(FountainVolume.key) private var fountainVolume = FountainVolume.defaultTarget
+    @State private var aligningPencil = false
     @State private var share: SharedFile?
     @State private var exportingBackup = false
     @State private var importKind: NotebookImportKind?
@@ -28,6 +29,8 @@ struct SettingsView: View {
                 Section("Writing") {
                     NavigationLink("Pen thickness presets") { PenThicknessSettings(store: store) }
                         .accessibilityIdentifier("pen-thickness-settings")
+                    Button("Pencil alignment") { aligningPencil = true }
+                        .fullScreenCover(isPresented: $aligningPencil) { PencilAlignmentView() }
                     Toggle("Left-handed toolbar", isOn: binding(\.leftHanded))
                     Toggle("Warm paper", isOn: binding(\.warmPaper))
                     Toggle("Page curl animation", isOn: binding(\.pageCurl))

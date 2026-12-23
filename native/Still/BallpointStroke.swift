@@ -103,7 +103,7 @@ struct BallpointStroke {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard pencil == nil, let touch = touches.first(where: { $0.type == .pencil }), beginStroke(time: touch.timestamp) else { return }
         pencil = touch
-        hold.begin(at: touch.preciseLocation(in: self), in: self) { [weak self] points in
+        hold.begin(at: touch.paperLocation(in: self), in: self) { [weak self] points in
             guard let self, let draft = self.draft else { return }
             self.preview.isHidden = true
             self.shapePreview.show(points, in: self, color: draft.color, width: draft.width)
@@ -123,7 +123,7 @@ struct BallpointStroke {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let pencil, touches.contains(pencil) else { return }
         for sample in event?.coalescedTouches(for: pencil) ?? [pencil] { append(sample) }
-        finishContact(at: pencil.preciseLocation(in: self))
+        finishContact(at: pencil.paperLocation(in: self))
     }
 
     private func finishContact(at endpoint: CGPoint? = nil) {
@@ -141,9 +141,10 @@ struct BallpointStroke {
     }
 
     private func append(_ touch: UITouch) {
-        hold.move(to: touch.preciseLocation(in: self))
+        let tip = touch.paperLocation(in: self)
+        hold.move(to: tip)
         guard !hold.isSnapped else { return }
-        append(at: touch.location(in: self), time: touch.timestamp,
+        append(at: tip, time: touch.timestamp,
                pressure: BallpointStroke.normalizedPressure(force: touch.force, maximum: touch.maximumPossibleForce),
                azimuth: touch.azimuthAngle(in: self), altitude: touch.altitudeAngle)
     }

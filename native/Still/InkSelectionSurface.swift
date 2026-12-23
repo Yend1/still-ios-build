@@ -255,7 +255,7 @@ struct InkSelectionSurface: UIViewRepresentable {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard pencil == nil, let touch = touches.first(where: { $0.type == .pencil }),
-              begin(at: touch.location(in: self), touchType: touch.type) else { return }
+              begin(at: touch.paperLocation(in: self), touchType: touch.type) else { return }
         pencil = touch
     }
 
@@ -292,10 +292,10 @@ struct InkSelectionSurface: UIViewRepresentable {
         guard let pencil, touches.contains(pencil) else { return }
         if case .draw = gesture {
             for sample in event?.coalescedTouches(for: pencil) ?? [pencil] {
-                extendOutline(to: sample.location(in: self))
+                extendOutline(to: sample.paperLocation(in: self))
             }
             displayOutline(outlinePath)
-        } else { update(at: pencil.location(in: self)) }
+        } else { update(at: pencil.paperLocation(in: self)) }
     }
 
     private func extendOutline(to point: CGPoint) {
@@ -343,10 +343,10 @@ struct InkSelectionSurface: UIViewRepresentable {
         guard let pencil, touches.contains(pencil) else { return }
         if case .draw = gesture {
             for sample in event?.coalescedTouches(for: pencil) ?? [] {
-                extendOutline(to: sample.location(in: self))
+                extendOutline(to: sample.paperLocation(in: self))
             }
         }
-        finish(at: pencil.location(in: self))
+        finish(at: pencil.paperLocation(in: self))
     }
 
     func finish(at last: CGPoint) {

@@ -1,6 +1,33 @@
 import XCTest
 
 @MainActor final class NotebookLaunchJourneyTests: XCTestCase {
+    func testMeasureAndResetPencilAtBothEdges() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--focused-notebook-tests", "--focused-tip-targets", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["STILL_FOCUSED_RUN"] = UUID().uuidString
+        app.launchEnvironment["STILL_FOCUSED_LAUNCH_POSTURE"] = "flat"
+        app.launch()
+        tapButton("Settings", in: app)
+        tapButton("Pencil alignment", in: app)
+        for i in 0..<6 {
+            XCTAssertTrue(app.staticTexts["\(i + 1) of 6"].waitForExistence(timeout: 8))
+            if i == 0 {
+                let shot = XCTAttachment(screenshot: app.screenshot())
+                shot.name = "Pencil alignment targets"
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+            let dx = 8 / app.frame.width
+            app.coordinate(withNormalizedOffset: CGVector(dx: i.isMultiple(of: 2) ? dx : 1 - dx,
+                                                          dy: [0.34, 0.5, 0.66][i / 2])).tap()
+        }
+        tapButton("Apply alignment", in: app)
+        tapButton("Pencil alignment", in: app)
+        tapButton("Reset", in: app)
+        XCTAssertTrue(app.staticTexts["Default alignment restored."].waitForExistence(timeout: 5))
+        tapButton("Cancel", in: app)
+    }
+
     func testPlaceMoveAndPlayVoiceNote() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

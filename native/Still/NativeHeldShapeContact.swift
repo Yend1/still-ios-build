@@ -43,7 +43,7 @@ import UIKit.UIGestureRecognizerSubclass
         pressure = 0.5
         baseline = canvas.drawing
         sampleNib(touch, in: canvas)
-        hold.begin(at: touch.preciseLocation(in: canvas), in: canvas) { [weak self] points in
+        hold.begin(at: touch.paperLocation(in: canvas), in: canvas) { [weak self] points in
             self?.show(points)
         }
     }
@@ -65,7 +65,7 @@ import UIKit.UIGestureRecognizerSubclass
                     soundTime = sample.timestamp
                 }
             }
-            hold.move(to: sample.preciseLocation(in: canvas))
+            hold.move(to: sample.paperLocation(in: canvas))
         }
     }
 
@@ -94,7 +94,7 @@ import UIKit.UIGestureRecognizerSubclass
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let pencil, touches.contains(pencil), let canvas else { return }
-        finishContact(at: pencil.preciseLocation(in: canvas))
+        finishContact(at: pencil.paperLocation(in: canvas))
         state = .ended
     }
 

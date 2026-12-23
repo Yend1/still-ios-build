@@ -432,10 +432,10 @@ private final class EraserContact: UIGestureRecognizer {
     override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
     override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        display?(touches.first?.location(in: view))
+        display?(touches.first?.preciseLocation(in: view))
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        display?(touches.first?.location(in: view))
+        display?(touches.first?.preciseLocation(in: view))
     }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
@@ -456,6 +456,13 @@ final class NotebookCanvasHost: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        // PageHost owns the viewport. The PencilKit scroll view is a 1:1
+        // paper layer, including after the window's safe area changes.
+        canvas.contentInsetAdjustmentBehavior = .never
+        canvas.contentInset = .zero
+        canvas.isScrollEnabled = false
+        canvas.minimumZoomScale = 1
+        canvas.maximumZoomScale = 1
         canvas.overrideUserInterfaceStyle = .light
         canvas.delaysContentTouches = false
         canvas.canCancelContentTouches = false
@@ -498,6 +505,15 @@ final class NotebookCanvasHost: UIView {
 
     required init?(coder: NSCoder) { fatalError("Programmatic view") }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // Do not let a previous sheet's size or scroll origin move native
+        // ink relative to the ballpoint and the printed page.
+        if canvas.frame != bounds { canvas.frame = bounds }
+        if ballpoint.frame != bounds { ballpoint.frame = bounds }
+        if canvas.contentOffset != .zero { canvas.contentOffset = .zero }
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil { heldShapes.cancelTracking() }
@@ -524,7 +540,6 @@ struct InkCanvas: UIViewRepresentable {
         view.accessibilityHint = "Two-finger tap to undo. Three-finger tap to redo."
         view.accessibilityTraits.insert(.allowsDirectInteraction)
         view.backgroundColor = .clear; view.isOpaque = false
-        view.isScrollEnabled = false
         view.contentSize = canvasSize
         view.delegate = context.coordinator
         context.coordinator.loading = true
@@ -683,6 +698,7 @@ struct InkCanvas: UIViewRepresentable {
         weak var heldShapes: NativeHeldShapeContact?
         private var hasHeldShape = false
         private var nativeGestureRetired = false
+        private var pendingAlignment: (count: Int, transform: CGAffineTransform)?
         var lastAssignedDrawing: PKDrawing?
         private var acceptsHeldShape: Bool {
             guard writing, let live = parent.currentLayer(), live.id == layerID,
@@ -694,6 +710,7 @@ struct InkCanvas: UIViewRepresentable {
             guard acceptsHeldShape else { return false }
             // Suppress the didEnd/didChange callbacks from cancelling PencilKit's freehand draft.
             hasHeldShape = true
+            pendingAlignment = nil  // Held shapes already use corrected tip samples.
             return true
         }
         func finishHeldShape(_ stroke: PKStroke?, on canvas: NotebookCanvas, baseline: PKDrawing) {
@@ -724,7 +741,28 @@ struct InkCanvas: UIViewRepresentable {
             // Only a new native pen gesture may replace an accepted programmatic
             // stroke. A delayed PencilKit callback may still contain the old page.
             nativeGestureRetired = true
+            pendingAlignment = nil
             publish(drawing, on: canvas, using: input)
+        }
+        private func publishNative(_ drawing: PKDrawing, on canvas: PKCanvasView) {
+            // PencilKit owns its live preview. Correct only the newly appended
+            // stroke once it dries, including when it arrives after didEnd.
+            guard let pending = pendingAlignment,
+                  drawing.strokes.count == pending.count + 1, let last = drawing.strokes.last else {
+                publish(drawing, on: canvas)
+                return
+            }
+            pendingAlignment = nil
+            var strokes = drawing.strokes
+            var corrected = last
+            corrected.transform = last.transform.concatenating(pending.transform)
+            strokes[pending.count] = corrected
+            let aligned = PKDrawing(strokes: strokes)
+            nativeGestureRetired = true
+            loading = true
+            canvas.drawing = aligned
+            loading = false
+            publish(aligned, on: canvas)
         }
         func publish(_ drawing: PKDrawing, on canvas: PKCanvasView, using input: InkCanvas? = nil) {
             // The model returns the exact archive it accepted. Re-archiving the live
@@ -756,7 +794,7 @@ struct InkCanvas: UIViewRepresentable {
                   let canvas = parent.session.canvas else { return }
             let drawing = canvas.drawing
             if drawing != lastAssignedDrawing {
-                publish(drawing, on: canvas)
+                publishNative(drawing, on: canvas)
             }
         }
         func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
@@ -767,6 +805,9 @@ struct InkCanvas: UIViewRepresentable {
             }
             parent.session.pencilGesture = UUID()
             nativeGestureRetired = false
+            let mapping = PencilAlignment.mapping(in: canvasView)
+            pendingAlignment = canvasView.tool is PKInkingTool && !mapping.isIdentity
+                ? (canvasView.drawing.strokes.count, mapping) : nil
             writing = true
             if parent.session.isActive(pageID: parent.pageID, hostID: parent.hostID) { parent.session.canvas = canvasView; parent.session.isWriting = true }
         }
@@ -775,7 +816,7 @@ struct InkCanvas: UIViewRepresentable {
             writing = false
             guard parent.session.isActive(pageID: parent.pageID, hostID: parent.hostID) else { return }
             let finished = canvasView.drawing
-            publish(finished, on: canvasView); parent.onEnd()
+            publishNative(finished, on: canvasView); parent.onEnd()
             if parent.session.isActive(pageID: parent.pageID, hostID: parent.hostID) { parent.session.isWriting = false }
         }
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
@@ -798,7 +839,7 @@ struct InkCanvas: UIViewRepresentable {
                 loading = false
                 return
             }
-            publish(canvasView.drawing, on: canvasView)
+            publishNative(canvasView.drawing, on: canvasView)
         }
     }
 }

@@ -5,6 +5,77 @@ import XCTest
 
 @MainActor
 final class PencilShapeHoldTests: XCTestCase {
+    func testPencilTargetsRejectNoiseAndKeepCenterAndHeightFixed() throws {
+        let size = CGSize(width: 660, height: 852)
+        let goals = (0..<6).map { PencilAlignment.target($0, in: size) }
+        XCTAssertEqual(PencilAlignment.measure(goals, in: size)?.scale, 1)
+        var raw = goals.map { CGPoint(x: $0.x < 330 ? $0.x - 6 : $0.x + 6, y: $0.y) }
+        let measured = try XCTUnwrap(PencilAlignment.measure(raw, in: size))
+        let transform = measured.transform(center: 330)
+        for (tap, goal) in zip(raw, goals) {
+            XCTAssertEqual(tap.applying(transform).x, goal.x, accuracy: 0.01)
+            XCTAssertEqual(tap.applying(transform).y, goal.y)
+        }
+        XCTAssertEqual(CGPoint(x: 330, y: 12).applying(transform).x, 330, accuracy: 0.01)
+        raw[0].x += 8
+        XCTAssertEqual(PencilAlignment.measure(raw, in: size)?.scale, measured.scale)
+        raw[2].x += 8
+        XCTAssertNil(PencilAlignment.measure(raw, in: size))
+        XCTAssertNil(PencilAlignment.measure(Array(goals.dropLast()), in: size))
+    }
+
+    func testCalibratedNativeStrokeAtZoomAndPanKeepsEarlierInkAndIgnoresDelayedCallbacks() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 660, height: 852))
+        let parent = UIViewController()
+        window.rootViewController = parent
+        window.isHidden = false
+        let size = window.bounds.size
+        let originalScale = PencilAlignment.current(size).scale
+        defer { window.isHidden = true; PencilAlignment.save(originalScale, for: size) }
+        PencilAlignment.save(0.98, for: size)
+        let host = NotebookCanvasHost(frame: CGRect(x: -70, y: -40, width: 1000, height: 1300))
+        parent.view.addSubview(host)
+        host.transform = CGAffineTransform(scaleX: 1.4, y: 1.4)
+        host.setNeedsLayout()
+        host.layoutIfNeeded()
+        let canvas = host.canvas
+        canvas.contentSize = host.bounds.size
+        canvas.tool = PKInkingTool(.fountainPen, color: .blue, width: 4)
+        let session = WritingSession()
+        session.tool = .fountain
+        let pageID = UUID(), hostID = UUID()
+        session.activePageID = pageID
+        session.activeHostID = hostID
+        var live = InkLayer()
+        let input = InkCanvas(pageID: pageID, hostID: hostID, layer: live, session: session,
+            currentLayer: { live }, onChange: { live.setDrawing($0); return live }, onEnd: {})
+        let coordinator = input.makeCoordinator()
+        let old = try XCTUnwrap(HeldPencilInk.stroke([CGPoint(x: 155, y: 95), CGPoint(x: 175, y: 125)],
+            ink: PKInk(.pen, color: .black), diameter: 3))
+        canvas.drawing = PKDrawing(strokes: [old])
+        live.setDrawing(canvas.drawing)
+        for (index, x) in [5, size.width / 2, size.width - 5].enumerated() {
+            let touch = CGPoint(x: x, y: 230)
+            let point = canvas.convert(touch, from: window)
+            let sample = try XCTUnwrap(HeldPencilInk.stroke([point, CGPoint(x: point.x, y: point.y + 10)],
+                ink: PKInk(.fountainPen, color: .blue), diameter: 4))
+            coordinator.canvasViewDidBeginUsingTool(canvas)
+            let raw = PKDrawing(strokes: canvas.drawing.strokes + [sample])
+            if index == 1 { coordinator.canvasViewDidEndUsingTool(canvas) }
+            canvas.drawing = raw
+            if index == 1 { coordinator.canvasViewDrawingDidChange(canvas) }
+            else { coordinator.canvasViewDidEndUsingTool(canvas) }
+            coordinator.canvasViewDrawingDidChange(canvas)
+            let saved = try live.decodedDrawing()
+            XCTAssertEqual(saved.strokes.count, index + 2)
+            XCTAssertEqual(saved.strokes.first?.transform, old.transform)
+            let last = try XCTUnwrap(saved.strokes.last)
+            let rendered = canvas.convert(try XCTUnwrap(last.path.first).location.applying(last.transform), to: window)
+            XCTAssertEqual(rendered.x, x + (size.width / 2 - x) * 0.02, accuracy: 0.15)
+            XCTAssertEqual(rendered.y, touch.y, accuracy: 0.15)
+        }
+    }
+
     func testWritingHoldSuppressesCanvasMenusAndKeepsDrawingAndLassoAvailable() throws {
         let canvas = NotebookCanvas(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
         canvas.layoutIfNeeded()

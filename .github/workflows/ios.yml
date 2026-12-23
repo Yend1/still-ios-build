@@ -84,6 +84,7 @@ jobs:
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testBookAndBackupCopiedFromFilesImportWithOneTap)
           elif [[ "${{ inputs.task }}" == desk-curl-* ]]; then
             test_args+=(-only-testing:StillFocusedUITests/NotebookPageLinkJourneyTests
+                       -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testMeasureAndResetPencilAtBothEdges
                        -only-testing:StillFocusedTests/CurlWritingTests
                        -only-testing:StillFocusedTests/PencilShapeHoldTests
                        -only-testing:StillFocusedTests/PageLinkPlacementTests

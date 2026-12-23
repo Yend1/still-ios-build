@@ -178,7 +178,7 @@ final class HighlighterCanvas: UIView {
         guard isUserInteractionEnabled else { return }
         guard touch == nil, let input = touches.first(where: { $0.type == .pencil }) else { return }
         guard session?.claim(pageID: page.id, hostID: hostID, layerID: selected) == true else { return }
-        touch = input; before = highlights; start = input.location(in: self); last = start
+        touch = input; before = highlights; start = input.paperLocation(in: self); last = start
         draft = []; moving = tool == .lasso && selectionBounds?.insetBy(dx: -12,dy: -12).contains(start) == true
         session?.isWriting = true
         if tool == .highlighter || (tool == .lasso && !moving) { draft = [start] }
@@ -194,12 +194,12 @@ final class HighlighterCanvas: UIView {
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let input = touch, touches.contains(input) else { return }
         if shapeHold.isSnapped {
-            shapeHold.move(to: input.location(in: self))
+            shapeHold.move(to: input.paperLocation(in: self))
             return
         }
         for sample in event?.coalescedTouches(for: input) ?? [input] {
             guard touch != nil else { break }
-            let point = sample.location(in: self)
+            let point = sample.paperLocation(in: self)
             if liveStroke != nil { shapeHold.move(to: point) }
             update(at: point)
         }
@@ -239,10 +239,10 @@ final class HighlighterCanvas: UIView {
         guard let input = touch, touches.contains(input) else { return }
         if liveStroke != nil && !shapeHold.isSnapped {
             for sample in event?.coalescedTouches(for: input) ?? [] where touch != nil {
-                update(at: sample.location(in: self))
+                update(at: sample.paperLocation(in: self))
             }
         }
-        let tip = input.location(in: self)
+        let tip = input.paperLocation(in: self)
         if let shape = shapeHold.finish(at: tip) { previewShape(shape) }
         else { update(at: tip, isFinal: true) }
         finishContact()

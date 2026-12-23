@@ -91,7 +91,7 @@ final class ShapeInputView: UIView {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard trackedTouch == nil, let touch = touches.first(where: { $0.type == .pencil }) else { return }
         trackedTouch = touch
-        begin(at: touch.location(in: self))
+        begin(at: touch.paperLocation(in: self))
     }
     func begin(at point: CGPoint) {
         start = point
@@ -100,7 +100,7 @@ final class ShapeInputView: UIView {
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let touch = trackedTouch, touches.contains(touch) else { return }
-        updatePreview(to: touch.location(in: self))
+        updatePreview(to: touch.paperLocation(in: self))
     }
     func updatePreview(to point: CGPoint) {
         guard let start else { return }
@@ -119,7 +119,7 @@ final class ShapeInputView: UIView {
     }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let touch = trackedTouch, touches.contains(touch) else { return }
-        finish(at: touch.location(in: self))
+        finish(at: touch.paperLocation(in: self))
     }
     func finish(at point: CGPoint) {
         guard let start else { return }
