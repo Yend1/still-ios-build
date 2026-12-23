@@ -3,6 +3,7 @@ import PencilKit
 import SwiftUI
 
 enum FocusedNotebookFixture {
+    static let edgeInk = runID != nil && ProcessInfo.processInfo.arguments.contains("--focused-edge-ink")
     static let closedCover = ProcessInfo.processInfo.arguments.contains("--focused-closed-sticky-tests")
     static let shredderLibrary = ProcessInfo.processInfo.arguments.contains("--focused-shredder-tests")
     static let launchPosture = ProcessInfo.processInfo.environment["STILL_FOCUSED_LAUNCH_POSTURE"]

@@ -568,6 +568,14 @@ struct InkCanvas: UIViewRepresentable {
         host.isUserInteractionEnabled = view.isUserInteractionEnabled
         let ballpoint = host.ballpoint
         let useBallpoint = view.isUserInteractionEnabled && session.tool == .pen
+        #if DEBUG && targetEnvironment(simulator)
+        // XCTest synthesizes direct touches only. Exercise the native fountain
+        // renderer in an isolated fixture, never in a regular notebook.
+        if FocusedNotebookFixture.edgeInk {
+            view.drawingPolicy = .anyInput
+            view.tool = PKInkingTool(.fountainPen, color: .blue, width: 4)
+        }
+        #endif
         let wantsHeldShapes: Bool
         switch session.tool {
         case .pencil, .monoline, .marker, .fountain, .watercolor, .crayon:
@@ -581,6 +589,9 @@ struct InkCanvas: UIViewRepresentable {
         }
         if !useBallpoint || context.coordinator.pageID != pageID || context.coordinator.layerID != layer.id { ballpoint.finish() }
         ballpoint.isHidden = !useBallpoint
+        #if DEBUG && targetEnvironment(simulator)
+        if FocusedNotebookFixture.edgeInk { ballpoint.isHidden = true }
+        #endif
         ballpoint.width = session.nominalWidth
         ballpoint.color = session.inkingColor
         ballpoint.alpha = layer.opacity
@@ -1764,6 +1775,9 @@ struct CurlBook: UIViewControllerRepresentable {
             parent.turnPage?(direction)
         }
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            #if DEBUG && targetEnvironment(simulator)
+            if FocusedNotebookFixture.edgeInk { return false }
+            #endif
             guard touch.type == .direct, let view = gestureRecognizer.view else { return false }
             let stopped = transitioning || parent.spread || parent.session.isWriting || parent.session.stickyShelf.isOpen || parent.session.placingOnPage
             if stopped {

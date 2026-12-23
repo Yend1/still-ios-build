@@ -1,6 +1,46 @@
 import XCTest
 
 @MainActor final class NotebookPageLinkJourneyTests: XCTestCase {
+    func testNativeFountainLinesAcrossPage() throws {
+        let app = launchNotebookApp(extraArguments: ["--focused-edge-ink"])
+        assertPage("Page 1 of 2", in: app)
+        let width = app.frame.width
+        let positions: [CGFloat] = [5, 18, width / 4, width / 2, width * 0.75, width - 18, width - 5]
+        for x in positions {
+            let top = app.coordinate(withNormalizedOffset: CGVector(dx: x / width, dy: 0.36))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: x / width, dy: 0.58))
+            top.press(forDuration: 0.12, thenDragTo: end)
+        }
+        let shot = app.screenshot()
+        let proof = XCTAttachment(screenshot: shot)
+        proof.name = "Fountain edge alignment"
+        proof.lifetime = .keepAlways
+        add(proof)
+        let image = try XCTUnwrap(shot.image.cgImage)
+        let w = image.width, h = image.height
+        let context = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let data = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        let scale = CGFloat(w) / width
+        for x in positions {
+            var sum: CGFloat = 0, count = 0
+            for row in (h * 43 / 100)..<(h * 51 / 100) {
+                for col in max(0, Int((x - 6) * scale))..<min(w, Int((x + 6) * scale)) {
+                    let i = (row * w + col) * 4
+                    if Int(data[i + 2]) > Int(data[i]) + 55 {
+                        sum += (CGFloat(col) + 0.5) / scale
+                        count += 1
+                    }
+                }
+            }
+            XCTAssertGreaterThan(count, 0, "No line near \(x)")
+            let actual = sum / CGFloat(max(1, count))
+            print("Fountain target \(x), ink \(actual)")
+            XCTAssertEqual(actual, x, accuracy: 1.0)
+        }
+    }
+
     func testWriteAfterConsecutiveFingerCurlsWithoutArrows() {
         continueAfterFailure = false
         let app = launchNotebookApp(extraArguments: ["--focused-curl-ink"])
