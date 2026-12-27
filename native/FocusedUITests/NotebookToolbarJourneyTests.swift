@@ -12,6 +12,7 @@ import XCTest
         tapButton("Manage layers", in: app)
         tapButton("Add ink layer", in: app)
         tapButton("Done", in: app)
+        showTools(in: app)
         let added = try XCTUnwrap(layers.value as? String)
         XCTAssertNotEqual(original, added)
 
