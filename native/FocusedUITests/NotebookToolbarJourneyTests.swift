@@ -9,18 +9,15 @@ import XCTest
         let original = try XCTUnwrap(layers.value as? String)
         XCTAssertFalse(original.isEmpty)
         layers.tap()
-        tapButton("Manage layers", in: app)
+        XCTAssertTrue(app.buttons["Template, Ruled"].waitForExistence(timeout: 5))
         tapButton("Add ink layer", in: app)
-        tapButton("Done", in: app)
-        showTools(in: app)
-        let added = try XCTUnwrap(layers.value as? String)
-        XCTAssertNotEqual(original, added)
-
-        for name in [original, added] {
-            layers.tap()
-            tapButton(name, in: app)
-            XCTAssertEqual(layers.value as? String, name)
-        }
+        tapButton("Ink 2", in: app)
+        XCTAssertEqual(layers.value as? String, "Ink 2")
+        layers.tap()
+        tapButton("Hide Ink 2", in: app)
+        tapButton("Show Ink 2", in: app)
+        tapButton(original, in: app)
+        XCTAssertEqual(layers.value as? String, original)
     }
 
     func testSwitchingToolsUsesRememberedChoiceAndSecondTapShowsPalette() {

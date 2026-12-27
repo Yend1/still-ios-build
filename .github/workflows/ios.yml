@@ -1,5 +1,5 @@
 name: Build and test Still
-run-name: Still Build 67
+run-name: Still Build 68
 on:
   workflow_dispatch:
     inputs:
@@ -31,13 +31,13 @@ jobs:
         run: |
           bash scripts/build-ios-device.sh
           mkdir -p dist
-          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-67-unsigned.ipa
+          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-68-unsigned.ipa
           cp native/build/device.*/device-build.json dist/
-          unzip -tq dist/Still-Build-67-unsigned.ipa
-          cd dist && shasum -a 256 Still-Build-67-unsigned.ipa > SHA256SUMS.txt
+          unzip -tq dist/Still-Build-68-unsigned.ipa
+          cd dist && shasum -a 256 Still-Build-68-unsigned.ipa > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Still-Build-67
+          name: Still-Build-68
           path: dist/
           if-no-files-found: error
           retention-days: 3
@@ -66,14 +66,14 @@ jobs:
         run: |
           bash scripts/build-ios-device.sh
           mkdir -p dist
-          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-67-unsigned.ipa
+          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-68-unsigned.ipa
           cp native/build/device.*/device-build.json dist/
-          unzip -tq dist/Still-Build-67-unsigned.ipa
-          cd dist && shasum -a 256 Still-Build-67-unsigned.ipa > SHA256SUMS.txt
+          unzip -tq dist/Still-Build-68-unsigned.ipa
+          cd dist && shasum -a 256 Still-Build-68-unsigned.ipa > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         if: inputs.task == 'desk-layers-release'
         with:
-          name: Still-Build-67
+          name: Still-Build-68
           path: dist/
           if-no-files-found: error
           retention-days: 3
@@ -99,7 +99,7 @@ jobs:
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testTapBackupInFilesRestoresToLibrary
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testBookAndBackupCopiedFromFilesImportWithOneTap)
           elif [[ "${{ inputs.task }}" == desk-layers-* ]]; then
-            test_args+=(-only-testing:StillFocusedUITests/NotebookToolbarJourneyTests)
+            test_args+=(-only-testing:StillFocusedUITests/NotebookToolbarJourneyTests -only-testing:StillFocusedTests/LayerPreviewTests)
           elif [[ "${{ inputs.task }}" == desk-curl-* ]]; then
             test_args+=(-only-testing:StillFocusedUITests/NotebookPageLinkJourneyTests
                        -only-testing:StillFocusedUITests/NotebookLaunchJourneyTests/testMeasureAndResetPencilAtBothEdges

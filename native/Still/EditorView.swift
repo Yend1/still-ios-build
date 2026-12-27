@@ -75,6 +75,8 @@ enum NotebookToolbarTool: Equatable {
     @State private var pendingSpread: Bool?
     @State private var captureFlow = ClosedCaptureFlow(returnsWhenOpened: false)
     @State private var captureDestination: NotebookDestination?
+    @State private var layerStackOpen = false
+    @State private var nextLayerPanel: Panel?
     @State private var panel: Panel?
     @State private var share: SharedFile?
     @State private var exporting = false
@@ -554,10 +556,8 @@ enum NotebookToolbarTool: Equatable {
                                          delete: { deletingStickyLayer = target }).disabled(session.readOnly)
                     }
                 }
-                Button("Add ink layer", systemImage: "plus") {
-                    let layer = InkLayer(name: "Ink \((page?.layers.count ?? 0) + 1)")
-                    updatePage { $0.layers.append(layer) }; session.select(layer)
-                }
+                Button("Add ink layer", systemImage: "plus", action: addInkLayer)
+                    .disabled(session.readOnly || (page?.layers.count ?? 0) >= 100)
                 Text("Select ink with the lasso, then tap the selection to cut, copy, duplicate or move it. Edits affect the active layer.").font(.caption).foregroundStyle(.secondary)
             }.toolbar { EditButton() }
             .navigationDestination(item: $editingStickyLayer) { target in
@@ -834,30 +834,43 @@ enum NotebookToolbarTool: Equatable {
         }
     }
     private var layerSwitcher: some View {
-        let selected = page.flatMap { session.selectedLayer(in: $0) }
-        return Menu {
-            ForEach((page?.layers ?? []).reversed()) { layer in
-                Button {
-                    toolPalette = nil
-                    session.select(layer)
-                } label: {
-                    if layer.id == selected?.id {
-                        Label(layer.name, systemImage: "checkmark")
-                    } else {
-                        Text(layer.name)
-                    }
-                }
-            }
-            Divider()
-            Button("Manage layers", systemImage: "slider.horizontal.3") {
-                toolPalette = nil
-                panel = .layers
-            }
-        } label: { toolbarLabel("square.3.layers.3d", "Layers") }
-        .menuOrder(.fixed)
+        Button {
+            toolPalette = nil
+            layerStackOpen = true
+        } label: { toolbarLabel("square.3.layers.3d", "Layers", active: layerStackOpen) }
+        .buttonStyle(.plain)
         .accessibilityLabel("Layers")
-        .accessibilityValue(selected?.name ?? "")
+        .accessibilityValue(page.flatMap { session.selectedLayer(in: $0)?.name } ?? "")
         .accessibilityIdentifier("editor-layers")
+        .popover(isPresented: $layerStackOpen) {
+            if let page {
+                NotebookLayerStack(page: page, bookID: bookID, assets: store.assets,
+                                   warm: store.library.preferences.warmPaper,
+                                   selectedID: session.selectedLayer(in: page)?.id, readOnly: session.readOnly,
+                                   select: { session.select($0); layerStackOpen = false },
+                                   toggleVisibility: { layer in updateLayer(layer.id) { $0.visible.toggle() } },
+                                   add: addInkLayer,
+                                   manage: { nextLayerPanel = .layers; layerStackOpen = false },
+                                   choosePaper: { nextLayerPanel = .paper; layerStackOpen = false })
+                    .presentationCompactAdaptation(.popover)
+                    .onDisappear {
+                        if let nextLayerPanel {
+                            self.nextLayerPanel = nil
+                            panel = nextLayerPanel
+                        }
+                    }
+            }
+        }
+    }
+
+    private func addInkLayer() {
+        guard !session.readOnly, let page, page.layers.count < 100 else { return }
+        let names = Set(page.layers.map(\.name))
+        var number = page.layers.count + 1
+        while names.contains("Ink \(number)") { number += 1 }
+        let layer = InkLayer(name: "Ink \(number)")
+        updatePage { $0.layers.append(layer) }
+        session.select(layer)
     }
 
     private var notebookOptions: some View {
