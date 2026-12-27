@@ -780,6 +780,7 @@ enum NotebookToolbarTool: Equatable {
                     toolbarAction("arrow.uturn.forward", "Redo") { session.redo() }
                         .disabled(!session.canRedo).opacity(session.canRedo ? 1 : 0.35)
                     notebookOptions
+                    layerSwitcher
                 }.padding(.horizontal, 8).padding(.vertical, 6)
             }
             Divider().padding(.horizontal, 10)
@@ -832,6 +833,33 @@ enum NotebookToolbarTool: Equatable {
             Label(name, systemImage: symbol).font(.caption).fixedSize().frame(minHeight: 44)
         }
     }
+    private var layerSwitcher: some View {
+        let selected = page.flatMap { session.selectedLayer(in: $0) }
+        return Menu {
+            ForEach((page?.layers ?? []).reversed()) { layer in
+                Button {
+                    toolPalette = nil
+                    session.select(layer)
+                } label: {
+                    if layer.id == selected?.id {
+                        Label(layer.name, systemImage: "checkmark")
+                    } else {
+                        Text(layer.name)
+                    }
+                }
+            }
+            Divider()
+            Button("Manage layers", systemImage: "slider.horizontal.3") {
+                toolPalette = nil
+                panel = .layers
+            }
+        } label: { toolbarLabel("square.3.layers.3d", "Layers") }
+        .menuOrder(.fixed)
+        .accessibilityLabel("Layers")
+        .accessibilityValue(selected?.name ?? "")
+        .accessibilityIdentifier("editor-layers")
+    }
+
     private var notebookOptions: some View {
         Menu {
             Section("Page") {

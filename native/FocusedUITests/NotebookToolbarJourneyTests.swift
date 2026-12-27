@@ -1,6 +1,27 @@
 import XCTest
 
 @MainActor final class NotebookToolbarJourneyTests: XCTestCase {
+    func testSwitchLayersFromToolbar() throws {
+        continueAfterFailure = false
+        let app = launchNotebookApp()
+        let layers = app.buttons["editor-layers"]
+        waitForHittable(layers, in: app)
+        let original = try XCTUnwrap(layers.value as? String)
+        XCTAssertFalse(original.isEmpty)
+        layers.tap()
+        tapButton("Manage layers", in: app)
+        tapButton("Add ink layer", in: app)
+        tapButton("Done", in: app)
+        let added = try XCTUnwrap(layers.value as? String)
+        XCTAssertNotEqual(original, added)
+
+        for name in [original, added] {
+            layers.tap()
+            tapButton(name, in: app)
+            XCTAssertEqual(layers.value as? String, name)
+        }
+    }
+
     func testSwitchingToolsUsesRememberedChoiceAndSecondTapShowsPalette() {
         continueAfterFailure = false
         let app = launchNotebookApp()
