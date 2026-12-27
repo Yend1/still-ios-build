@@ -6,7 +6,7 @@ on:
       task:
         description: Build the installer, run the simulator checks, or do both
         type: choice
-        options: [desk-layers-tests, desk-layers-update, desk-curl-tests, desk-curl-update, desk-music-tests, desk-voice-update, desk-voice-tests, desk-import-update, desk-text-update, desk-text-tests, both, library-update, library-tests, desk-tests, installer, launch-update, tests, reader-tests, ink-update, ink-tests, shred-update, shred-tests, cover-update, cover-tests, cover-pen-update, desk-tools-update, desk-tools-tests, navigation-tests, performance-update, performance-tests, cover-ink-update, cover-ink-tests]
+        options: [desk-layers-release, desk-layers-tests, desk-layers-update, desk-curl-tests, desk-curl-update, desk-music-tests, desk-voice-update, desk-voice-tests, desk-import-update, desk-text-update, desk-text-tests, both, library-update, library-tests, desk-tests, installer, launch-update, tests, reader-tests, ink-update, ink-tests, shred-update, shred-tests, cover-update, cover-tests, cover-pen-update, desk-tools-update, desk-tools-tests, navigation-tests, performance-update, performance-tests, cover-ink-update, cover-ink-tests]
         default: both
 permissions:
   contents: read
@@ -61,6 +61,22 @@ jobs:
           if ! command -v xcodegen >/dev/null; then
             HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
           fi
+      - name: Build the device installer
+        if: inputs.task == 'desk-layers-release'
+        run: |
+          bash scripts/build-ios-device.sh
+          mkdir -p dist
+          cp native/build/device.*/Still-unsigned.ipa dist/Still-Build-67-unsigned.ipa
+          cp native/build/device.*/device-build.json dist/
+          unzip -tq dist/Still-Build-67-unsigned.ipa
+          cd dist && shasum -a 256 Still-Build-67-unsigned.ipa > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        if: inputs.task == 'desk-layers-release'
+        with:
+          name: Still-Build-67
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
       - name: Run simulator tests
         run: |
           device="$(xcrun simctl list devices available -j | python3 scripts/select-ios-simulator.py 27.1 ${{ matrix.suite }})"
